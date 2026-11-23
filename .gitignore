@@ -118,3 +118,5 @@ humanize_system_prompt*.md
 *角色卡*.png
 奇术*.json
 *归纳报告*.md
+# 本地交接/排查笔记（不进版本控制）
+docs/HANDOFF-*.md
