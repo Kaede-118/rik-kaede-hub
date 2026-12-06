@@ -30,6 +30,30 @@ python3 tools/verify_db_migrations.py         # 用 sqlite3 验证任意旧版�
 ./gradlew spotlessCheck          # 只检查格式不改文件
 ```
 
+### 本地构建与安装（日常自用包）
+
+> **未经小枫明确同意，不要自行运行构建或安装。** 构建会长时间占用 CPU/内存，他在打游戏时会被拖卡；改完代码先汇报，等他说「构建 / 装一下」再动手。
+
+日常用的是 `localRelease` 变体：`applicationId = me.rerere.rikkahub.huadeng.local`，带 R8 与本地 release 签名，可与官方包 `me.rerere.rikkahub.huadeng` 共存。设备上还装着旧版 `me.rerere.rikkahub`，别装错包。
+
+```powershell
+# 构建（签名读 local.properties 里的 storeFile / storePassword / keyAlias / keyPassword）
+.\gradlew assembleLocalRelease
+
+# 只是快速验证、不重新构建内嵌 WebUI 时
+.\gradlew assembleLocalRelease -x :web:buildWebUi
+
+# 安装（覆盖更新，静默）
+adb install -r app\build\outputs\apk\localRelease\app-localRelease.apk
+```
+
+- Chaquopy 需要 Python 3.12：构建前把 uv 的 3.12 目录放到 PATH 最前（`C:\Users\Kaede\AppData\Roaming\uv\python\cpython-3.12.15-windows-x86_64-none`）。
+- **本地/分叉构建必须先设 `$env:HDGUARD_SKIP_CHECK='true'`**：签名口令推导的因子不可能等于 `app/build.gradle.kts` 里的 `HD_GUARD_EXPECTED_FACTOR`（那是上游密钥），不设会直接中断构建。代价是该 APK 无法解密 v2 加密插件，其余功能不受影响。
+- `-Phdguard.skipCheck=true` 在 pwsh 里会被拆成两个参数，别用命令行写法。
+- AGP 拒绝非 ASCII 路径，`gradle.properties` 已设 `android.overridePathCheck=true`。
+- 不要用 `Select-Object -First N` 截断 gradle 输出（会提前关掉管道），需要限输出就先重定向到文件再读。
+- 改了 Room 实体并完成构建后，跑 `$env:PYTHONUTF8='1'; python tools/generate_db_schema.py` 同步 schema 生成物（Windows 默认 GBK 会报 UnicodeDecodeError）。
+
 ## Module Structure
 
 - **app**: Main application module with UI, ViewModels, and core logic
