@@ -9,12 +9,15 @@
     android:name="android.permission.WRITE_EXTERNAL_STORAGE"
     android:maxSdkVersion="28" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <!-- 锁屏全屏闹钟界面；Android 14+ 属于特殊访问，由权限向导引导开启 -->
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
   <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -62,6 +65,16 @@
     <intent>
       <action android:name="android.intent.action.MAIN" />
       <category android:name="android.intent.category.HOME" />
+    </intent>
+    <!-- 用于检测系统时钟应用是否支持闹钟/计时器（Android 11+ 包可见性） -->
+    <intent>
+      <action android:name="android.intent.action.SET_ALARM" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.SET_TIMER" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.DISMISS_ALARM" />
     </intent>
   </queries>
 
@@ -215,6 +228,29 @@
     <activity
       android:name="com.yalantis.ucrop.UCropActivity"
       android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
+
+    <!-- AI 设置的应用内闹钟：AlarmManager 精确唤醒，前台服务循环响铃 -->
+    <receiver
+      android:name=".data.service.ScheduledProactiveReceiver"
+      android:exported="false" />
+    <receiver
+      android:name=".data.service.CacheKeepaliveReceiver"
+      android:exported="false" />
+    <receiver
+      android:name=".data.ai.tools.device.InAppAlarmReceiver"
+      android:exported="false" />
+    <service
+      android:name=".data.ai.tools.device.AlarmRingingService"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback" />
+    <activity
+      android:name=".data.ai.tools.device.AlarmRingingActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:launchMode="singleInstance"
+      android:showWhenLocked="true"
+      android:turnScreenOn="true"
+      android:theme="@style/Theme.Rikkahub" />
 
     <service
       android:name=".service.ChatGenerationForegroundService"

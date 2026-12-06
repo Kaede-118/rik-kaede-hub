@@ -177,6 +177,8 @@ import okhttp3.OkHttpClient
 import org.koin.android.ext.android.inject
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
+import me.rerere.rikkahub.data.ai.tools.device.AlarmRingingOverlay
+import me.rerere.rikkahub.ui.components.ui.permission.PermissionOnboardingHost
 import me.rerere.rikkahub.ui.pages.onboarding.OnboardingPage
 import me.rerere.rikkahub.ui.pages.onboarding.OnboardingState
 import androidx.compose.runtime.remember
@@ -930,6 +932,12 @@ class RouteActivity : ComponentActivity() {
                     BackupLaunchReminderHost(
                         onNavigateToBackup = { backStack.add(Screen.Backup) },
                     )
+
+                    // 首次启动权限向导：每次安装/更新后检查一次，缺权限才弹
+                    PermissionOnboardingHost(enabled = !needsOnboarding)
+
+                    // 应用内闹钟响铃时的前台全屏停止界面
+                    AlarmRingingOverlay()
                 }
             }
         }

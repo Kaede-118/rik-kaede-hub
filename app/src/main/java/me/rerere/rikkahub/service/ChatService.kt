@@ -110,6 +110,7 @@ import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.CitationMarkerTransformer
 import me.rerere.rikkahub.data.ai.tools.createHistoryMessageTool
+import me.rerere.rikkahub.data.ai.tools.createScheduledProactiveTool
 import me.rerere.rikkahub.data.ai.tools.createLifeCompanionTools
 import me.rerere.rikkahub.data.ai.tools.createCoupleSpaceTools
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -1643,6 +1644,7 @@ class ChatService(
                 settings = settings,
                 model = model,
                 generationType = generationType,
+                recordCacheKeepalive = true,
                 processingStatus = session.processingStatus,
                 messages = generationMessages,
                 assistant = assistant,
@@ -1870,6 +1872,8 @@ class ChatService(
             }
             addAll(createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), conversation.workspaceCwd))
             addAll(localTools.getTools(assistant.localTools))
+            // AI 自己安排的一次性主动消息（绝对时间 + 提醒内容 + 原话摘录）
+            add(createScheduledProactiveTool(context, conversation.id, assistant.id))
             LazyToolGroups.register(localTools.getToolGroups(assistant.localTools))
             add(buildLoadToolsTool(conversation.id.toString()))
             if (assistant.localTools.contains(LocalToolOption.ShellTools)) {

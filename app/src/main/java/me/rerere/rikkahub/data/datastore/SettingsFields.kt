@@ -146,6 +146,8 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         json(CUSTOM_THEMES, Settings::customThemes) { copy(customThemes = it) },
         json(DISPLAY_SETTING, Settings::displaySetting) { copy(displaySetting = it) },
         json(NETWORK_SETTING, Settings::networkSetting) { copy(networkSetting = it) },
+    // 成本预估单价：逐字段持久化，否则只存在内存里，重启/覆盖安装就丢
+    jsonSafe(COST_SETTING, Settings::costSetting, { copy(costSetting = it) }, ::CostSetting),
         jsonSafe(HUADENG_SETTINGS, Settings::huadengSettings, { copy(huadengSettings = it) }, ::HuaDengSettings),
         jsonSafe(WECHAT_BOT_SETTING, Settings::wechatBotSetting, { copy(wechatBotSetting = it) }, ::WechatBotSetting),
         jsonSafe(QQ_BOT_SETTING, Settings::qqBotSetting, { copy(qqBotSetting = it) }, ::QqBotSetting),

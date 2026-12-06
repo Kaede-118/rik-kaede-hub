@@ -57,6 +57,8 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.PromptDebugCache
+import me.rerere.rikkahub.data.service.CacheKeepaliveScheduler
+import me.rerere.rikkahub.data.service.CacheKeepaliveStore
 import me.rerere.rikkahub.data.ai.debug.RequestSnapshotStore
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.truncateForToolResult
@@ -152,6 +154,8 @@ class GenerationLoop(
         maxTokensOverride: Int? = null,
         // 后台生成（主动消息）：没有界面等用户回答，HITL 工具不挂起而是直接判为拒绝
         headless: Boolean = false,
+        // 只有前台聊天主生成路径显式打开，避免自动做梦/记忆整理/标题/翻译等写快照
+        recordCacheKeepalive: Boolean = false,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -455,6 +459,8 @@ class GenerationLoop(
                     conversationId = conversationId,
                     conversationModeInjectionIds = conversationModeInjectionIds,
                     conversationLorebookIds = conversationLorebookIds,
+                    headless = headless,
+                    recordCacheKeepalive = recordCacheKeepalive,
                     prebuiltSystemMessages = prebuiltSystemMessages,
                     prebuiltRecentChats = prebuiltRecentChats,
                     ragRecall = ragRecall,
@@ -717,6 +723,8 @@ class GenerationLoop(
         maxTokensOverride: Int? = null,
         prebuiltRecentChats: String = "",
         ragRecall: List<MemoryChunk> = emptyList(),
+        headless: Boolean = false,
+        recordCacheKeepalive: Boolean = false,
     ) {
         val limitedChat = messages.limitContext(assistant.contextMessageLimit)
         // 酒馆模式：请求中只保留原版酒馆的上下文构成（角色卡/世界书/示例消息/作者注释）
@@ -1142,6 +1150,22 @@ class GenerationLoop(
                         if (emptyRetryCount > 0) escapedMessages.perturbForEmptyRetry(emptyRetryCount)
                         else escapedMessages
                     try {
+                        // 续前缀缓存：只记录真实窗口请求，headless（主动消息）的触发词是
+                        // 临时追加的，不能覆盖前台快照；记录的是实际 requestMessages，
+                        // 而不是转换前的副本，保证与真正发给 provider 的字节一致。
+                        if (recordCacheKeepalive && retryCount == 0 && emptyRetryCount == 0 && conversationId != null) {
+                            CacheKeepaliveStore.record(
+                                context = context,
+                                conversationId = conversationId.toString(),
+                                providerSetting = provider,
+                                params = params,
+                                messages = requestMessages,
+                            )
+                            CacheKeepaliveScheduler.scheduleNext(
+                                context,
+                                settings.proactiveMessageSetting.keepCacheAliveIntervalMinutes,
+                            )
+                        }
                         // 调试快照：只记本步骤的第一次尝试，避免重试把上一轮请求挤出保留窗口
                         if (retryCount == 0 && emptyRetryCount == 0) {
                             recordRequestSnapshot(
@@ -1225,6 +1249,19 @@ class GenerationLoop(
                     val requestMessages =
                         if (emptyRetryCount > 0) escapedMessages.perturbForEmptyRetry(emptyRetryCount)
                         else escapedMessages
+                    if (recordCacheKeepalive && emptyRetryCount == 0 && conversationId != null) {
+                        CacheKeepaliveStore.record(
+                            context = context,
+                            conversationId = conversationId.toString(),
+                            providerSetting = provider,
+                            params = params,
+                            messages = requestMessages,
+                        )
+                        CacheKeepaliveScheduler.scheduleNext(
+                            context,
+                            settings.proactiveMessageSetting.keepCacheAliveIntervalMinutes,
+                        )
+                    }
                     val stepMark = TimeSource.Monotonic.markNow()
                     val generationBase = baseMessages.lastOrNull()
                         ?.takeIf { it.role == MessageRole.ASSISTANT }

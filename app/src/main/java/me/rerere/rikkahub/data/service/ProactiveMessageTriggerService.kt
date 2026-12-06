@@ -108,7 +108,7 @@ class ProactiveMessageRunner(
         private const val TAG = "ProactiveMessageTrigger"
         private const val NOTIFICATION_ID = 20001
         private const val PROACTIVE_NOTIFICATION_ID = 20002
-        private const val MAX_TOOL_STEPS = 5 // 主动消息最大工具调用步数
+        private const val MAX_TOOL_STEPS = 20 // 主动消息最大工具调用步数：与前台共用工具面，放宽步数
 
         // 保护 last_triggered_time 的 check-then-act 竞态（防止 AlarmManager 与 WorkManager
         // 前后脚触发导致"最小间隔"被砍半）。纯同步 SharedPreferences 读写，无挂起点，用对象锁即可。
@@ -528,6 +528,91 @@ class ProactiveMessageRunner(
     }
 
     /**
+     * 执行 AI 通过工具安排的一次性主动消息。
+     *
+     * 复用本类的「读对话 → 内存里生成 → 校验后只写一次」流程；
+     * 与定时轮询不同，这里不读写 last_triggered_time，也不重排下一次轮询。
+     */
+    suspend fun runScheduled(
+        conversationId: Uuid,
+        reminder: String,
+        quote: String,
+    ): Boolean {
+        val conversation = conversationRepository.getConversationById(conversationId) ?: return false
+        if (chatService.isGenerating(conversationId)) return false
+
+        loadedConversation = conversation
+        localNodes = conversation.messageNodes
+
+        val triggerMessage = UIMessage(
+            role = MessageRole.USER,
+            parts = listOf(UIMessagePart.Text(buildScheduledTriggerPrompt(reminder, quote))),
+        )
+        val requestMessages = filterInvalidToolMessages(conversation.currentMessages) + triggerMessage
+
+        var aiMessage: UIMessage? = null
+        chatService.generateProactiveMessage(
+            conversation = conversation,
+            messages = requestMessages,
+            maxSteps = MAX_TOOL_STEPS,
+        ).collect { chunk ->
+            if (chunk is GenerationChunk.Messages) {
+                val last = chunk.messages.lastOrNull()
+                if (last != null && last.role == MessageRole.ASSISTANT) {
+                    aiMessage = last
+                    updateOrAppendAiMessage(last)
+                }
+            }
+        }
+
+        val finalMessage = aiMessage ?: return false
+        val rawText = finalMessage.parts.filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n") { it.text }.trim()
+        val replyText = rawText.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim()
+
+        if (replyText.isBlank() || isPassReply(rawText)) {
+            localNodes = localNodes.filterNot { node ->
+                node.messages.any { it.id == finalMessage.id }
+            }
+            return false
+        }
+
+        if (rawText != replyText) {
+            val cleaned = finalMessage.copy(
+                parts = finalMessage.parts.map { part ->
+                    if (part is UIMessagePart.Text) {
+                        UIMessagePart.Text(part.text.replace("\\[JUMP]".toRegex(RegexOption.IGNORE_CASE), "").trim())
+                    } else {
+                        part
+                    }
+                }
+            )
+            updateOrAppendAiMessage(cleaned)
+        }
+
+        val saved = saveProactiveMessage(conversationId)
+        if (saved) {
+            showProactiveNotification(conversationId, "AI", replyText)
+        }
+        return saved
+    }
+
+    private fun buildScheduledTriggerPrompt(reminder: String, quote: String): String = buildString {
+        appendLine("## 定时主动消息")
+        appendLine("用户在之前的对话中让你在指定时间提醒/关心他。现在是触发时间。")
+        appendLine("提醒内容：")
+        appendLine(reminder.trim())
+        if (quote.isNotBlank()) {
+            appendLine()
+            appendLine("用户原话摘录（仅供理解语气与语境，不要直接复述）：")
+            appendLine(quote.trim())
+        }
+        appendLine()
+        appendLine("请结合提醒内容和原话，自然地主动发一条消息；可以接着上一轮聊，也可以开新话题。不要提到「定时任务」「提醒内容」这些词。")
+        appendLine("如果现在确实没有合适的话可说，请只回复 [PASS]。")
+    }
+
+    /**
      * 提交本次触发时间戳。
      *
      * 只在整轮生成真正跑完后调用；任何失败分支都不调，这样一次失败
@@ -560,7 +645,8 @@ class ProactiveMessageRunner(
         return buildString {
             appendLine("## 主动消息触发（定时触发）")
             appendLine("距离用户上次回复已过去 $idleMinutes 分钟。")
-            appendLine("这是定时触发的主动消息。绝对不要复述上一轮的对话内容，要发新的话题或新的关心。")
+            appendLine("这是定时触发的主动消息。你想说什么就说什么：可以接着上一轮聊，也可以开新话题；不用刻意回避上一轮内容，但不要为了发而发。")
+            appendLine("你可以使用工具（时间、网页、记忆等），但不要向用户解释工具调用。")
             appendLine("如果你觉得现在没什么好说的，或者没什么有趣的话题，请只回复 [PASS] 即可。")
             appendLine("[JUMP] 标记不会展示给用户，仅用于触发屏幕跳转。")
             if (context.isNotBlank()) {

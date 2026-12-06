@@ -111,8 +111,9 @@ internal fun rememberChatAttachmentPickerActions(
             preCropTempFile = null
         }
     )
+    // 图片直接走系统文件选择器（Documents UI），不再先加载相册再进二级菜单
     val imagePickerLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedUris ->
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selectedUris ->
             if (selectedUris.isNotEmpty()) {
                 Log.d("ImagePickButton", "Selected URIs: $selectedUris")
                 if (setting.displaySetting.skipCropImage) {
@@ -164,7 +165,15 @@ internal fun rememberChatAttachmentPickerActions(
     val filePickerLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             if (uris.isNotEmpty()) {
-                val documents = uris.mapNotNull { uri ->
+                // 文件选择器里选到图片时按图片附件处理，避免被当成普通文档
+                val imageUris = uris.filter { uri ->
+                    filesManager.getFileMimeType(uri)?.startsWith("image/") == true
+                }
+                if (imageUris.isNotEmpty()) {
+                    inputState.addImages(filesManager.createChatFilesByContents(imageUris))
+                    onAttachmentAdded()
+                }
+                val documents = uris.filterNot { it in imageUris }.mapNotNull { uri ->
                     val fileName = filesManager.getFileNameFromUri(uri) ?: "file"
                     val mime = filesManager.getFileMimeType(uri) ?: "text/plain"
                     if (isAllowedFileType(fileName, mime)) {
@@ -209,7 +218,7 @@ internal fun rememberChatAttachmentPickerActions(
 
     return ChatAttachmentPickerActions(
         onTakePicture = onTakePicture,
-        onPickImage = { imagePickerLauncher.launch("image/*") },
+        onPickImage = { imagePickerLauncher.launch(arrayOf("image/*")) },
         onPickVideo = { videoPickerLauncher.launch("video/*") },
         onPickAudio = { audioPickerLauncher.launch("audio/*") },
         onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },

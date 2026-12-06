@@ -61,6 +61,19 @@ adb install -r app\build\outputs\apk\localRelease\app-localRelease.apk
 - WebUI 构建报 `remove ...\Temp\esbuild-...: Access is denied` 时，把 `$env:TMP` / `$env:TEMP` 指到 `%USERPROFILE%\.dsh\temp\node-tmp` 再构建（esbuild 临时文件被占用或被权限拦）。
 - 改了 Room 实体（加表/列、升版本）时按两阶段构建：① `.gradlew :app:kspLocalReleaseKotlin` 让 Room 导出新 `app/schemas/.../<版本>.json`；② `$env:PYTHONUTF8='1'; python tools/generate_db_schema.py` 更新 `AppDatabaseSchema.kt` / identity hash；③ 再完整 `assembleLocalRelease`。顺序反了的话，迁移里的结构收敛会按旧 schema 把新列删掉，启动即 schema 校验失败。
 
+## 应用内闹钟与 MIUI 限制（2026-12 踩坑笔记）
+
+- **不要用系统时钟的 SET_ALARM 作为后台闹钟**：MIUI 会以 `Abort background activity starts` / `KeyguardLocked` 拦截时钟 Activity；补 `EXTRA_SKIP_UI`、<queries>、悬浮窗都无效，只有 App 前台+亮屏时可用。正确做法是 `AlarmManager.setAlarmClock` + 广播 + 前台服务响铃（`AlarmRingingService`），不启动时钟 Activity。
+- **全屏通知只在锁屏时自动全屏**：屏幕已解锁的后台场景，`setFullScreenIntent` 通常只给 heads-up；要像 `[JUMP]` 一样显式 `startActivity` 拉 `AlarmRingingActivity`。
+- **MIUI「锁屏显示」是独立权限**：不属于 Android 的 `USE_FULL_SCREEN_INTENT`，也没有可靠查询 API；只能在权限向导里引导用户去「应用权限 → 其他权限」手动开，并让用户点「已经开了」做本地确认。
+- **响铃走 `USAGE_ALARM`**：静音/振动模式不会静音闹钟；勿扰「完全静音」仍可能拦截，第三方不能硬绕。闹钟音量为 0 也不会响。
+- **权限向导里的特殊权限不能运行时申请**：`SCHEDULE_EXACT_ALARM`、`USE_FULL_SCREEN_INTENT`（Android 14+）、MIUI 锁屏显示都只能跳设置页；`SET_ALARM` 是 normal 权限，安装时自动授予，不要试图运行时申请。
+- **WebUI 工具名需要单独映射**：后端没有把显示名下发，`web-ui/app/lib/tool-display-names.ts` 与 `ToolDisplayNames.kt` 保持同一套；`file`/`device_toolbox` 要读参数拼内层动作。
+- **WebUI 复制按钮**：`buildCopyText` 过滤 `reasoning` part，避免把思维链复制出去。
+- **WebUI 是 APK 内嵌静态资源**：改 `web-ui/` 后必须重新 `assembleLocalRelease` 并覆盖安装，浏览器还要 `Ctrl+F5` 强刷。
+- 构建/安装前仍须经小枫明确同意；Room 实体改动走两阶段构建（见上）。
+
+
 ## Module Structure
 
 - **app**: Main application module with UI, ViewModels, and core logic

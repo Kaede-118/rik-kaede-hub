@@ -29,6 +29,10 @@ data class ProactiveMessageSetting(
     val conversationId: String = "",
     val allowForceJump: Boolean = false,
     val jumpIdleThresholdMinutes: Int = 120,
+    /** 最近一次真实请求后按设定间隔续前缀缓存，最多续 24 小时 */
+    val keepCacheAlive: Boolean = false,
+    /** 续缓存间隔（分钟），默认 90 */
+    val keepCacheAliveIntervalMinutes: Int = 90,
 ) {
     companion object {
         /** 间隔下限。0 或负数会让闹钟立刻连环触发，必须挡住。 */
@@ -52,6 +56,7 @@ data class ProactiveMessageSetting(
             minIntervalMinutes = minOf(lo, hi),
             maxIntervalMinutes = maxOf(lo, hi),
             jumpIdleThresholdMinutes = jumpIdleThresholdMinutes.coerceAtLeast(0),
+            keepCacheAliveIntervalMinutes = keepCacheAliveIntervalMinutes.coerceIn(1, 60 * 24),
         )
     }
 }

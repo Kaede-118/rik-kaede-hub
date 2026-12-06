@@ -113,6 +113,7 @@ private val exactNames = mapOf(
     "settings_control" to "设置控制",
     "plugin_author" to "编写插件",
     "load_tools" to "加载工具",
+    "schedule_proactive_message" to "定时主动消息",
     // ── 显示 / 子任务 ──
     "chart_display" to "图表展示",
     "show_image" to "展示图片",

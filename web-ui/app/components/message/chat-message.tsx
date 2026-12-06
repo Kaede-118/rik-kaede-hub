@@ -107,6 +107,8 @@ function formatPartForCopy(part: UIMessagePart, t: TFunction): string | null {
 
 function buildCopyText(parts: UIMessagePart[], t: TFunction): string {
   return parts
+    // 复制按钮只复制用户可见的正文/附件，不把思维链一起带走
+    .filter((part) => part.type !== "reasoning")
     .map((part) => formatPartForCopy(part, t))
     .filter((value): value is string => Boolean(value && value.trim().length > 0))
     .join("\n\n")
@@ -661,22 +663,44 @@ const ChatMessageNerdLineRow = React.memo(({
         })
       : formatNumber(stats.contextTokens);
 
+  // 与手机端一致：上下文及其后的指标固定从第二行开始
+  const secondLineKeys = new Set(["context", "ttft", "speed", "duration"]);
+  const firstLine = chips.filter((item) => !secondLineKeys.has(item.key));
+  const secondLine = chips.filter((item) => secondLineKeys.has(item.key));
+
+  const renderChips = (items: typeof chips) =>
+    items.map((item) => (
+      <span className="inline-flex items-center gap-1" key={item.key}>
+        {item.icon}
+        <span>{item.label}</span>
+      </span>
+    ));
+
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className={cn(
-            "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-left text-[11px] text-muted-foreground/50 transition-colors hover:text-muted-foreground",
-            alignRight ? "justify-end" : "justify-start",
-          )}
+          className="flex w-full flex-col gap-1 rounded-md text-left text-[11px] text-muted-foreground/50 transition-colors hover:text-muted-foreground"
           type="button"
         >
-          {chips.map((item) => (
-            <span className="inline-flex items-center gap-1" key={item.key}>
-              {item.icon}
-              <span>{item.label}</span>
+          <span
+            className={cn(
+              "flex w-full flex-wrap items-center gap-x-3 gap-y-1",
+              alignRight ? "justify-end" : "justify-start",
+            )}
+          >
+            {renderChips(firstLine)}
+          </span>
+          {secondLine.length > 0 ? (
+            <span
+              className={cn(
+                "flex w-full flex-wrap items-center gap-x-3 gap-y-1",
+                alignRight ? "justify-end" : "justify-start",
+              )}
+            >
+              {renderChips(secondLine)}
             </span>
-          ))}
+          ) : null}
         </button>
       </PopoverTrigger>
       <PopoverContent align={alignRight ? "end" : "start"} className="w-72 p-3 text-xs" side="top">

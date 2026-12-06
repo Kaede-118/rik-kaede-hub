@@ -32,6 +32,7 @@ import {
 } from "~/components/ui/drawer";
 import { useIsMobile } from "~/hooks/use-mobile";
 import { resolveFileUrl } from "~/lib/files";
+import { toolDisplayName } from "~/lib/tool-display-names";
 import type {
   TextPart as UITextPart,
   ToolPart as UIToolPart,
@@ -123,7 +124,12 @@ function getToolIcon(toolName: string, action?: string) {
   return Wrench;
 }
 
-function getToolTitle(toolName: string, args: unknown, t: TFunction): string {
+function getToolTitle(
+  toolName: string,
+  args: unknown,
+  t: TFunction,
+  language: string,
+): string {
   const action = getStringField(args, "action");
 
   if (toolName === MEMORY_FILE_TOOLS.READ) return t("tool_part.memory_read");
@@ -155,7 +161,8 @@ function getToolTitle(toolName: string, args: unknown, t: TFunction): string {
 
   if (toolName === TOOL_NAMES.ASK_USER) return t("tool_part.ask_user_title");
 
-  return t("tool_part.tool_call_with_name", { toolName });
+  // 未命中专用翻译时用与手机端一致的中文映射；非中文环境会转成可读的英文名
+  return toolDisplayName(toolName, args, language);
 }
 
 function JsonBlock({ value }: { value: unknown }) {
@@ -457,7 +464,7 @@ export function ToolPart({
     );
   }
 
-  const { t } = useTranslation("message");
+  const { t, i18n } = useTranslation("message");
   const isMobile = useIsMobile();
   const [expanded, setExpanded] = React.useState(true);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
@@ -480,7 +487,7 @@ export function ToolPart({
     [tool.output],
   );
 
-  const title = getToolTitle(tool.toolName, args, t);
+  const title = getToolTitle(tool.toolName, args, t, i18n.language);
   const isPending = tool.output.length === 0 && tool.approvalState.type === "pending";
   const isDenied = tool.approvalState.type === "denied";
   const deniedReason =

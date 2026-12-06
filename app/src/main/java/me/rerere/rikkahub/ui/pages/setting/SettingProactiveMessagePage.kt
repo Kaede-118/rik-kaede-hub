@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -42,12 +43,18 @@ import me.rerere.rikkahub.ui.components.ui.RiskConfirmDialog
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.data.datastore.ProactiveMessageSetting
+import me.rerere.ai.provider.ProviderManager
+import me.rerere.rikkahub.data.service.CacheKeepaliveRecord
+import me.rerere.rikkahub.data.service.CacheKeepaliveRunner
+import me.rerere.rikkahub.data.service.CacheKeepaliveScheduler
+import me.rerere.rikkahub.data.service.CacheKeepaliveStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.service.ProactiveMessageService
 import me.rerere.rikkahub.data.service.ProactiveMessageWorker
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import kotlinx.coroutines.launch
 import kotlin.uuid.Uuid
 import android.widget.Toast
 import androidx.compose.foundation.rememberScrollState
@@ -86,7 +93,17 @@ fun SettingProactiveMessagePage(
 
     var showProactiveRiskDialog by remember { mutableStateOf(false) }
     var showLogDialog by remember { mutableStateOf(false) }
+    var showCacheHistoryDialog by remember { mutableStateOf(false) }
     val proactive = settings.proactiveMessageSetting
+    val cacheSnapshot = remember(proactive.keepCacheAlive) { CacheKeepaliveStore.load(context) }
+    val scope = rememberCoroutineScope()
+    val providerManager: ProviderManager = koinInject()
+    var cacheTestRunning by remember { mutableStateOf(false) }
+    var cacheTestResult by remember { mutableStateOf<CacheKeepaliveRunner.Result?>(null) }
+    var cacheTestError by remember { mutableStateOf<String?>(null) }
+    var cacheTestHistory by remember { mutableStateOf<List<CacheKeepaliveRecord>>(emptyList()) }
+    val cacheHistory = cacheTestHistory.ifEmpty { cacheSnapshot?.history.orEmpty() }
+    val noSnapshotMessage = stringResource(R.string.proactive_keep_cache_test_no_snapshot)
 
     // 发送目标（助手 / 对话）与其它选项并进同一组列表，避免每行各自成一个圆角卡片
     val untitledConversation = stringResource(R.string.proactive_untitled_conversation)
@@ -129,6 +146,46 @@ fun SettingProactiveMessagePage(
         ProactiveMessageLogDialog(
             text = logText,
             onDismiss = { showLogDialog = false },
+        )
+    }
+
+    if (showCacheHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showCacheHistoryDialog = false },
+            title = { Text(stringResource(R.string.proactive_keep_cache_history)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    cacheHistory.asReversed().forEach { record ->
+                        val prompt = record.promptTokens ?: 0
+                        val cached = record.cachedTokens ?: 0
+                        val rate = if (prompt > 0) cached * 100 / prompt else 0
+                        Text(
+                            stringResource(
+                                R.string.proactive_keep_cache_history_line,
+                                java.text.SimpleDateFormat(
+                                    "HH:mm",
+                                    java.util.Locale.getDefault(),
+                                ).format(java.util.Date(record.at)),
+                                if (record.manual) "（手动）" else "",
+                                prompt,
+                                cached,
+                                rate,
+                                (record.intervalMs / 60_000L).toInt(),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCacheHistoryDialog = false }) {
+                    Text(stringResource(R.string.proactive_close))
+                }
+            },
         )
     }
 
@@ -320,6 +377,187 @@ fun SettingProactiveMessagePage(
                                     allowZero = true,
                                     onValueChange = { applySetting(proactive.copy(jumpIdleThresholdMinutes = it)) },
                                 )
+                            },
+                        )
+                    }
+                }
+            }
+
+            item {
+                CardGroup(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    title = { Text(stringResource(R.string.proactive_section_cache)) },
+                ) {
+                    switchItem(
+                        checked = proactive.keepCacheAlive,
+                        onCheckedChange = { enabled ->
+                            applySetting(proactive.copy(keepCacheAlive = enabled))
+                            if (enabled) {
+                                if (CacheKeepaliveStore.load(context) != null) {
+                                    CacheKeepaliveScheduler.scheduleNext(
+                                        context,
+                                        proactive.keepCacheAliveIntervalMinutes,
+                                    )
+                                }
+                            } else {
+                                CacheKeepaliveStore.clear(context)
+                            }
+                        },
+                        headlineContent = { Text(stringResource(R.string.proactive_keep_cache)) },
+                        supportingContent = { Text(stringResource(R.string.proactive_keep_cache_desc)) },
+                    )
+                    item(
+                        headlineContent = { Text(stringResource(R.string.proactive_keep_cache_interval)) },
+                        supportingContent = {
+                            Column {
+                                Text(stringResource(R.string.proactive_keep_cache_interval_desc))
+                                IntervalField(
+                                    value = proactive.keepCacheAliveIntervalMinutes,
+                                    placeholder = "90",
+                                    onValueChange = { minutes ->
+                                        applySetting(proactive.copy(keepCacheAliveIntervalMinutes = minutes))
+                                        if (proactive.keepCacheAlive && cacheSnapshot != null) {
+                                            CacheKeepaliveScheduler.scheduleNext(context, minutes)
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                    item(
+                        headlineContent = { Text(stringResource(R.string.proactive_keep_cache_test)) },
+                        supportingContent = {
+                            Text(stringResource(R.string.proactive_keep_cache_test_desc))
+                        },
+                        trailingContent = {
+                            TextButton(
+                                enabled = !cacheTestRunning && cacheSnapshot != null,
+                                onClick = {
+                                    val snap = CacheKeepaliveStore.load(context)
+                                    if (snap == null) {
+                                        cacheTestError = noSnapshotMessage
+                                    } else {
+                                        cacheTestError = null
+                                        scope.launch {
+                                            cacheTestRunning = true
+                                            try {
+                                                val result = CacheKeepaliveRunner.send(snap, providerManager)
+                                                cacheTestResult = result
+                                                val now = System.currentTimeMillis()
+                                                val previousAt = snap.lastAttemptAt ?: snap.recordedAt
+                                                val updated = CacheKeepaliveStore.withHistory(
+                                                    snap.copy(
+                                                        lastTestAt = now,
+                                                        lastTestCachedTokens = result.cachedTokens,
+                                                        lastTestPromptTokens = result.promptTokens,
+                                                        lastTestCompletionTokens = result.completionTokens,
+                                                        lastTestSuccess = result.success,
+                                                    ),
+                                                    CacheKeepaliveRecord(
+                                                        at = now,
+                                                        cachedTokens = result.cachedTokens,
+                                                        promptTokens = result.promptTokens,
+                                                        completionTokens = result.completionTokens,
+                                                        success = result.success,
+                                                        intervalMs = (now - previousAt).coerceAtLeast(0L),
+                                                        manual = true,
+                                                    ),
+                                                )
+                                                CacheKeepaliveStore.updateTestResult(context, updated)
+                                                cacheTestHistory = updated.history
+                                            } finally {
+                                                cacheTestRunning = false
+                                            }
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (cacheTestRunning) {
+                                            R.string.proactive_keep_cache_test_running
+                                        } else {
+                                            R.string.proactive_keep_cache_test_run
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                    )
+                    if (cacheTestError != null) {
+                        item(
+                            headlineContent = { Text(cacheTestError!!) },
+                        )
+                    }
+                    val storedTest = cacheSnapshot?.takeIf { it.lastTestAt != null }?.let {
+                        CacheKeepaliveRunner.Result(
+                            success = it.lastTestSuccess == true,
+                            cachedTokens = it.lastTestCachedTokens,
+                            promptTokens = it.lastTestPromptTokens,
+                            completionTokens = it.lastTestCompletionTokens,
+                        )
+                    }
+                    val testResult = cacheTestResult ?: storedTest
+                    if (testResult != null) {
+                        val prompt = testResult.promptTokens ?: 0
+                        val cached = testResult.cachedTokens ?: 0
+                        val completion = testResult.completionTokens ?: 0
+                        val rate = if (prompt > 0) cached * 100 / prompt else 0
+                        item(
+                            headlineContent = { Text(stringResource(R.string.proactive_keep_cache_test_result_title)) },
+                            supportingContent = {
+                                if (!testResult.success) {
+                                    Text(stringResource(R.string.proactive_keep_cache_test_failed))
+                                } else if (prompt <= 0) {
+                                    Text(stringResource(R.string.proactive_keep_cache_test_no_usage))
+                                } else {
+                                    Text(
+                                        stringResource(
+                                            R.string.proactive_keep_cache_test_result,
+                                            prompt,
+                                            cached,
+                                            completion,
+                                            rate,
+                                        )
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    if (cacheHistory.isNotEmpty()) {
+                        item(
+                            onClick = { showCacheHistoryDialog = true },
+                            headlineContent = { Text(stringResource(R.string.proactive_keep_cache_history)) },
+                            supportingContent = {
+                                Text(
+                                    stringResource(
+                                        R.string.proactive_keep_cache_history_open,
+                                        cacheHistory.size,
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    val snapshot = cacheSnapshot
+                    if (proactive.keepCacheAlive && snapshot != null && snapshot.lastAttemptAt != null) {
+                        val prompt = snapshot.lastPromptTokens ?: 0
+                        val cached = snapshot.lastCachedTokens ?: 0
+                        val rate = if (prompt > 0) cached * 100 / prompt else 0
+                        item(
+                            headlineContent = { Text(stringResource(R.string.proactive_keep_cache_last)) },
+                            supportingContent = {
+                                if (snapshot.lastSuccess == true && prompt > 0) {
+                                    Text(
+                                        stringResource(
+                                            R.string.proactive_keep_cache_result,
+                                            cached,
+                                            prompt,
+                                            rate,
+                                        )
+                                    )
+                                } else {
+                                    Text(stringResource(R.string.proactive_keep_cache_failed))
+                                }
                             },
                         )
                     }
