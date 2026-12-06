@@ -27,7 +27,7 @@
 
   <!-- 设备工具箱（DeviceToolbox）：运行时权限在工具执行时检测，未授权返回引导说明 -->
   <uses-permission android:name="android.permission.VIBRATE" />
-  <uses-permission android:name="android.permission.SET_ALARM" />
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
   <uses-permission android:name="android.permission.SET_WALLPAPER" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

@@ -3,6 +3,9 @@ package me.rerere.rikkahub.data.ai.tools.device
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -15,7 +18,30 @@ import me.rerere.ai.ui.UIMessagePart
 private fun alarmIntentHandled(context: Context, intent: Intent): Boolean =
     context.packageManager.queryIntentActivities(intent, 0).isNotEmpty()
 
-/** 通过系统时钟应用设置闹钟（AlarmClock Intent，需 SET_ALARM 权限） */
+/** 应用当前是否有可见窗口（处于 STARTED 及以上） */
+private fun isAppVisible(): Boolean =
+    ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+/**
+ * 是否被授予「显示在其他应用上层」（SYSTEM_ALERT_WINDOW）。
+ *
+ * 这个权限同时带来后台启动 Activity 的豁免：拿到它之后，即使应用在后台（灭屏、
+ * 只剩前台服务），startActivity() 拉起系统时钟的闹钟界面也不会被判 BAL_BLOCK。
+ * 没有它时，后台设闹钟会静默失败（Intent 被系统丢弃），所以必须先检查再动手。
+ */
+private fun canDrawOverlays(context: Context): Boolean =
+    Settings.canDrawOverlays(context.applicationContext)
+
+/**
+ * 通过系统时钟应用设置闹钟。
+ *
+ * 只走系统时钟这一条路径：闹钟落在时钟应用里，锁屏响铃、贪睡、查看与管理
+ * 全部是系统原生行为，不需要应用自己维护响铃服务。
+ *
+ * 前提是能把 SET_ALARM Intent 送到时钟应用：
+ * - 应用有可见窗口时可以直接启动；
+ * - 应用在后台时必须持有「显示在其他应用上层」，否则系统以 BAL_BLOCK 静默拦截。
+ */
 internal fun buildSetAlarmTool(context: Context): Tool = Tool(
     name = "set_alarm",
     description = "Set an alarm on the user's device through the system clock app.",
@@ -60,11 +86,20 @@ internal fun buildSetAlarmTool(context: Context): Tool = Tool(
             if (!alarmIntentHandled(context, intent)) {
                 return@Tool listOf(UIMessagePart.Text(deviceError("No clock app found that supports setting alarms").toString()))
             }
+            // 后台且没有悬浮窗授权时，启动时钟界面会被系统静默拦截，这里提前给出可操作的错误
+            if (!isAppVisible() && !canDrawOverlays(context)) {
+                return@Tool listOf(UIMessagePart.Text(deviceError(
+                    "RikkaHub is in the background and cannot open the clock app. " +
+                        "Enable \"Display over other apps\" for RikkaHub in system settings, then retry.",
+                    "needs_permission" to "SYSTEM_ALERT_WINDOW",
+                ).toString()))
+            }
             context.startActivity(intent)
             val time = String.format("%02d:%02d", hour, minute)
             listOf(UIMessagePart.Text(
                 buildJsonObject {
                     put("success", true)
+                    put("mode", "clock_app")
                     put("alarm_time", time)
                     put("label", label)
                     put("message", "Alarm set for $time" + if (label.isNotBlank()) " ($label)" else "")
@@ -114,6 +149,13 @@ internal fun buildSetTimerTool(context: Context): Tool = Tool(
             }
             if (!alarmIntentHandled(context, intent)) {
                 return@Tool listOf(UIMessagePart.Text(deviceError("No clock app found that supports setting timers").toString()))
+            }
+            if (!isAppVisible() && !canDrawOverlays(context)) {
+                return@Tool listOf(UIMessagePart.Text(deviceError(
+                    "RikkaHub is in the background and cannot open the clock app. " +
+                        "Enable \"Display over other apps\" for RikkaHub in system settings, then retry.",
+                    "needs_permission" to "SYSTEM_ALERT_WINDOW",
+                ).toString()))
             }
             context.startActivity(intent)
             val minutes = seconds / 60
