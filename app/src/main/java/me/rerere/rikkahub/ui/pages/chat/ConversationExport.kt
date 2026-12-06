@@ -743,7 +743,7 @@ private fun ChainOfThoughtScope.ExportedToolStep(
 
         "scrape_web" -> stringResource(R.string.chat_message_tool_scrape_web)
         else -> memoryToolTitle(tool.toolName, runCatching { tool.inputAsJson() }.getOrNull())
-            ?: stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName))
+            ?: stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input))
     }
     ControlledChainOfThoughtStep(
         expanded = true,

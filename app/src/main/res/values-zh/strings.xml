@@ -289,10 +289,10 @@
   <string name="chat_message_remove_favorite">取消收藏</string>
   <string name="chat_message_tool_approve">批准</string>
   <string name="chat_message_tool_ask_questions">询问 %d 个问题</string>
-  <string name="chat_message_tool_call_generic">智慧引擎 · %1$s</string>
-  <string name="chat_message_tool_call_label">智慧引擎 · %1$s</string>
+  <string name="chat_message_tool_call_generic">%1$s</string>
+  <string name="chat_message_tool_call_label">%1$s</string>
   <string name="chat_message_tool_call_result">调用结果</string>
-  <string name="chat_message_tool_call_title">智慧引擎</string>
+  <string name="chat_message_tool_call_title">工具调用</string>
   <string name="chat_message_tool_clipboard_read">读取剪贴板</string>
   <string name="chat_message_tool_clipboard_write">写入剪贴板</string>
   <string name="chat_message_tool_create_memory">创建了记忆</string>
@@ -3290,6 +3290,7 @@
   <string name="chat_message_usage_steps">%1$d 步</string>
   <string name="chat_message_usage_context_short">%1$s 上下文</string>
   <string name="chat_message_usage_cached_short">（已缓存 %1$s）</string>
+  <string name="chat_message_usage_cache_hit">命中率 %1$d%%</string>
   <string name="chat_message_usage_context">上下文</string>
   <string name="chat_message_usage_step_count">步数</string>
   <string name="chat_message_usage_input">输入</string>

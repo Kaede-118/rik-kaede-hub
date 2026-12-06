@@ -409,6 +409,9 @@ class AgentLoopTest {
         assertEquals(30, message.usage?.completionTokens)
         assertEquals(TokenUsage(promptTokens = 150, completionTokens = 20, totalTokens = 170), message.lastUsage)
         assertEquals(2, message.stepCount)
+        // 逐步明细按步序保存，供按消息对账
+        assertEquals(listOf(100, 150), message.stepUsages.map { it?.promptTokens })
+        assertEquals(listOf(10, 20), message.stepUsages.map { it?.completionTokens })
         assertNotNull(message.generationTimeMs)
     }
 

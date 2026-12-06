@@ -46,6 +46,7 @@ import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Clock02
+import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.hugeicons.stroke.Repeat
@@ -62,7 +63,8 @@ import java.time.Duration
 /**
  * 显示消息的技术统计信息（如 token 使用量），点击查看详情
  *
- * 多轮工具调用时 usage 是各步累计值，行内只显示最后一次请求的上下文占用，累计值放在详情里。
+ * 多轮工具调用时 usage 是各步累计值，行内显示累计的输入 / 输出、总缓存命中率，
+ * 以及截至本条消息的上下文占用（最后一次请求的 prompt + completion）；精确数字放在详情里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,26 +114,40 @@ fun ChatMessageNerdLine(
                             content = { Text(text = stringResource(R.string.chat_message_usage_steps, stats.steps)) }
                         )
                     }
-                    // 输入含缓存命中：多轮工具调用只取最后一次请求，累计值放在详情里
+                    // 输入 / 输出都是多步累计值，不是最后一次请求的数值
                     StatsItem(
                         icon = { StatsIcon(HugeIcons.Upload02, stringResource(R.string.chat_message_usage_input)) },
-                        content = {
-                            Text(text = "${stats.lastUsage.promptTokens.formatNumber()} tokens")
-                            // Cached tokens（DeepSeek prompt_cache_hit_tokens 等）；总量有效时附带命中率
-                            val cached = stats.lastUsage.cachedTokens
-                            if (cached > 0) {
-                                val hitRate = if (stats.lastUsage.promptTokens > 0) {
-                                    " / ${(cached * 100f / stats.lastUsage.promptTokens).roundToInt()}%"
-                                } else {
-                                    ""
-                                }
-                                Text(text = "(${cached.formatNumber()} cached$hitRate)")
-                            }
-                        }
+                        content = { Text(text = "${stats.total.promptTokens.formatNumber()} tokens") }
                     )
                     StatsItem(
                         icon = { StatsIcon(HugeIcons.Download04, stringResource(R.string.chat_message_usage_output)) },
-                        content = { Text(text = "${stats.lastUsage.completionTokens.formatNumber()} tokens") }
+                        content = { Text(text = "${stats.total.completionTokens.formatNumber()} tokens") }
+                    )
+                    // 累计缓存量与命中率（累计命中 / 累计输入），只有服务商回报过缓存用量时才显示
+                    val cacheHitRate = stats.cacheHitRate
+                    if (cacheHitRate != null) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.Database02, stringResource(R.string.stats_page_cache_hit_rate)) },
+                            content = {
+                                Text(
+                                    text = "${stringResource(R.string.chat_message_usage_cached)} " +
+                                        "${stats.total.cachedTokens.formatNumber()} · " +
+                                        stringResource(R.string.chat_message_usage_cache_hit, cacheHitRate)
+                                )
+                            }
+                        )
+                    }
+                    // 截至本条消息的上下文占用：最后一次请求的输入 + 输出，窗口已知时附带占比
+                    val contextTokens = stats.contextTokens
+                    StatsItem(
+                        icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
+                        content = {
+                            Text(text = "${stringResource(R.string.chat_message_usage_context)} ${contextTokens.formatNumber()}")
+                            if (contextLength != null) {
+                                val percent = (contextTokens * 100f / contextLength).roundToInt()
+                                Text(text = "（$percent%）")
+                            }
+                        }
                     )
                     if (stats.tps != null) {
                         StatsItem(
@@ -158,17 +174,24 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
         modifier = Modifier.padding(vertical = 4.dp),
     ) {
         val total = stats.total
+        val cacheHitRate = stats.cacheHitRate
         ContextUsageBar(
             lastUsage = stats.lastUsage,
             contextLength = contextLength,
             modifier = Modifier.padding(bottom = 8.dp),
         )
+        // 行内展示的是累计值，这里给出精确数字；步数只在多步时才有意义
         if (stats.steps > 1) {
             UsageDetailRow(stringResource(R.string.chat_message_usage_step_count), stats.steps.toString())
-            UsageDetailRow(stringResource(R.string.chat_message_usage_total_input), total.promptTokens.exact())
-            if (total.cachedTokens > 0) UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), total.cachedTokens.exact())
-            UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
         }
+        UsageDetailRow(stringResource(R.string.chat_message_usage_total_input), total.promptTokens.exact())
+        if (total.cachedTokens > 0) {
+            UsageDetailRow(stringResource(R.string.chat_message_usage_total_cached), total.cachedTokens.exact())
+        }
+        if (cacheHitRate != null) {
+            UsageDetailRow(stringResource(R.string.stats_page_cache_hit_rate), "$cacheHitRate%")
+        }
+        UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
         if (stats.tps != null) UsageDetailRow(stringResource(R.string.chat_message_usage_speed), "${stats.tps.toFixed(1)} tok/s")
         if (stats.durationMillis != null) UsageDetailRow(stringResource(R.string.chat_message_usage_duration), "${(stats.durationMillis / 1000f).toFixed(1)}s")
     }
@@ -313,10 +336,14 @@ fun StatsItem(
 }
 
 private data class NerdStats(
+    /** 各步累计后的用量 */
     val total: TokenUsage,
+    /** 最后一次请求自己的用量，用于上下文占用 */
     val lastUsage: TokenUsage,
     val steps: Int,
     val contextTokens: Int,
+    /** 累计缓存命中率（百分比，0~100）；服务商没回报缓存时为 null */
+    val cacheHitRate: Int?,
     val durationMillis: Long?,
     val tps: Float?,
 )
@@ -330,11 +357,18 @@ private fun UIMessage.nerdStats(usage: TokenUsage): NerdStats {
             finishedAt.toJavaLocalDateTime()
         ).toMillis()
     }?.takeIf { it > 0 }
+    // 累计命中率用累计值计算；单步时与最后一次请求的结果相同
+    val cacheHitRate = if (usage.cachedTokens > 0 && usage.promptTokens > 0) {
+        (usage.cachedTokens * 100f / usage.promptTokens).roundToInt().coerceIn(0, 100)
+    } else {
+        null
+    }
     return NerdStats(
         total = usage,
         lastUsage = last,
         steps = stepCount ?: 1,
         contextTokens = last.promptTokens + last.completionTokens,
+        cacheHitRate = cacheHitRate,
         durationMillis = durationMillis,
         tps = durationMillis?.let { usage.completionTokens.toFloat() / it * 1000 },
     )

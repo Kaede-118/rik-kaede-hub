@@ -289,8 +289,8 @@
   <string name="chat_message_remove_favorite">Remove Favorite</string>
   <string name="chat_message_tool_approve">Approve</string>
   <string name="chat_message_tool_ask_questions">Ask %d questions</string>
-  <string name="chat_message_tool_call_generic">Called tool %1$s</string>
-  <string name="chat_message_tool_call_label">Called tool %1$s</string>
+  <string name="chat_message_tool_call_generic">%1$s</string>
+  <string name="chat_message_tool_call_label">%1$s</string>
   <string name="chat_message_tool_call_result">Call result</string>
   <string name="chat_message_tool_call_title">Tool Call</string>
   <string name="chat_message_tool_clipboard_read">Read clipboard</string>
@@ -3302,6 +3302,7 @@
   <string name="chat_message_usage_steps">%1$d steps</string>
   <string name="chat_message_usage_context_short">%1$s ctx</string>
   <string name="chat_message_usage_cached_short">(%1$s cached)</string>
+  <string name="chat_message_usage_cache_hit">Hit rate %1$d%%</string>
   <string name="chat_message_usage_context">Context</string>
   <string name="chat_message_usage_step_count">Steps</string>
   <string name="chat_message_usage_input">Input</string>

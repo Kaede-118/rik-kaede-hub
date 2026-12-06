@@ -103,7 +103,7 @@ class MemoryFileToolUI(override val toolName: String) : ToolUIRenderer {
     @Composable
     override fun title(context: ToolUIContext): String =
         memoryToolTitle(toolName, context.arguments)
-            ?: stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(toolName))
+            ?: stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(toolName, context.arguments))
 
     // memory_read 的 path 是数组, 其余工具是单个路径
     private fun paths(context: ToolUIContext): List<String> =
@@ -319,7 +319,7 @@ object ClipboardToolUI : ToolUIRenderer {
         when (context.arguments.getStringContent("action")) {
             ACTION_READ -> stringResource(R.string.chat_message_tool_clipboard_read)
             ACTION_WRITE -> stringResource(R.string.chat_message_tool_clipboard_write)
-            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(toolName))
+            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(toolName, context.arguments))
         }
 }
 

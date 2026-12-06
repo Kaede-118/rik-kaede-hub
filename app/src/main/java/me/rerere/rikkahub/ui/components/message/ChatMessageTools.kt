@@ -207,7 +207,7 @@ fun ChainOfThoughtScope.ChatMessageServerToolStep(tool: UIMessagePart.ServerTool
         },
         label = {
             Text(
-                text = stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName)),
+                text = stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input)),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
@@ -282,7 +282,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             MemoryActions.CREATE -> stringResource(R.string.chat_message_tool_create_memory)
             MemoryActions.EDIT -> stringResource(R.string.chat_message_tool_edit_memory)
             MemoryActions.DELETE -> stringResource(R.string.chat_message_tool_delete_memory)
-            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName))
+            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input))
         }
 
         ToolNames.SEARCH_WEB -> stringResource(
@@ -295,7 +295,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         ToolNames.CLIPBOARD -> when (memoryAction) {
             ClipboardActions.READ -> stringResource(R.string.chat_message_tool_clipboard_read)
             ClipboardActions.WRITE -> stringResource(R.string.chat_message_tool_clipboard_write)
-            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName))
+            else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input))
         }
 
         ToolNames.TTS -> {
@@ -404,7 +404,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             }
         }
 
-        else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName))
+        else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input))
     }
 
     // 判断是否有额外内容需要显示
@@ -985,7 +985,7 @@ private fun GenericToolPreview(
         }
         FormItem(
             label = {
-                Text(stringResource(R.string.chat_message_tool_call_label, toolName))
+                Text(stringResource(R.string.chat_message_tool_call_label, toolDisplayName(toolName, arguments)))
             }
         ) {
             HighlightCodeBlock(

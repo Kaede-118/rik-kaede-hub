@@ -17,25 +17,30 @@ fun createDatabaseQueryTool(database: AppDatabase): Tool = Tool(
         "- query: Run a custom SELECT/PRAGMA statement\n" +
         "- search: Search messages and other content for a keyword\n" +
         "- export: Export table data as JSON or CSV\n" +
-        "- peek: Show the first rows of a table\n\n" +
+        "- peek: Show the first rows of a table\n" +
+        "- usage: Per-step token usage of assistant messages (message_id, step, prompt/completion/cached tokens)\n\n" +
+        "Global per-request usage lives in the usage_record table; per-message steps are in " +
+        "message_node.messages[].stepUsages, which the usage action flattens into rows.\n\n" +
         "When NOT to use:\n" +
         "- Modifying data (SELECT/PRAGMA only — no INSERT/UPDATE/DELETE)\n\n" +
         "Args:\n" +
-        "- action: tables | schema | query | search | export | peek\n" +
+        "- action: tables | schema | query | search | export | peek | usage\n" +
         "- table: Table name (schema, export, peek)\n" +
         "- sql: SQL SELECT or PRAGMA statement (query)\n" +
         "- keyword: Search keyword (search)\n" +
         "- format: json | csv (export, default: json)\n" +
-        "- limit: Max rows (default: 50, max: 200)",
+        "- limit: Max rows (default: 50, max: 200)\n" +
+        "- conversation_id: Restrict usage rows to one conversation (usage action)\n" +
+        "- message_id: Restrict usage rows to one assistant message (usage action)",
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
                 put("action", buildJsonObject {
                     put("type", "string")
                 put("enum", buildJsonArray {
-                    add("tables"); add("schema"); add("query"); add("search"); add("export"); add("peek")
+                    add("tables"); add("schema"); add("query"); add("search"); add("export"); add("peek"); add("usage")
                 })
-                put("description", "Operation: tables=list tables+row counts, schema=view table fields, query=run SQL, search=full text search, export=export table, peek=show first N rows")
+                put("description", "Operation: tables=list tables+row counts, schema=view table fields, query=run SQL, search=full text search, export=export table, peek=show first N rows, usage=per-step token usage rows")
                 })
                 put("table", buildJsonObject {
                     put("type", "string")
@@ -57,6 +62,14 @@ fun createDatabaseQueryTool(database: AppDatabase): Tool = Tool(
                 put("limit", buildJsonObject {
                     put("type", "integer")
                     put("description", "Max results (default: 50)")
+                })
+                put("conversation_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Restrict to one conversation (usage action)")
+                })
+                put("message_id", buildJsonObject {
+                    put("type", "string")
+                    put("description", "Restrict to one assistant message (usage action)")
                 })
             },
             required = listOf("action"),
@@ -321,7 +334,94 @@ fun createDatabaseQueryTool(database: AppDatabase): Tool = Tool(
                 }
                 listOf(UIMessagePart.Text(output.take(30000)))
             }
+            "usage" -> {
+                // 逐步用量存在 message_node.messages 的 stepUsages 里，用 JSON1 展开成平坦行，
+                // AI 可以直接按会话 / 消息聚合；老消息没有这个字段时自然查不到行
+                val conversationId = obj["conversation_id"]?.jsonPrimitive?.contentOrNull
+                val messageId = obj["message_id"]?.jsonPrimitive?.contentOrNull
+                // 坏 JSON 先折算成空数组，否则 json_each 会抛错让整条查询失败
+                val filters = mutableListOf(
+                    "json_extract(m.value, '$.role') = 'assistant'",
+                    "s.value IS NOT NULL",
+                )
+                val bindArgs = mutableListOf<Any?>()
+                if (!conversationId.isNullOrBlank()) {
+                    filters += "mn.conversation_id = ?"
+                    bindArgs += conversationId
+                }
+                if (!messageId.isNullOrBlank()) {
+                    filters += "json_extract(m.value, '$.id') = ?"
+                    bindArgs += messageId
+                }
+                bindArgs += limit
+                val sql = "SELECT mn.conversation_id AS conversation_id, " +
+                    "json_extract(m.value, '$.id') AS message_id, " +
+                    "CAST(m.key AS INTEGER) AS message_index, " +
+                    "CAST(s.key AS INTEGER) + 1 AS step_index, " +
+                    "json_extract(s.value, '$.promptTokens') AS prompt_tokens, " +
+                    "json_extract(s.value, '$.completionTokens') AS completion_tokens, " +
+                    "json_extract(s.value, '$.cachedTokens') AS cached_tokens, " +
+                    "json_extract(s.value, '$.totalTokens') AS total_tokens, " +
+                    "json_extract(m.value, '$.createdAt') AS created_at, " +
+                    "json_extract(m.value, '$.modelSnapshot.displayName') AS model_name " +
+                    "FROM message_node mn, " +
+                    "json_each(CASE WHEN json_valid(mn.messages) THEN mn.messages ELSE '[]' END) m, " +
+                    "json_each(m.value, '$.stepUsages') s " +
+                    "WHERE ${filters.joinToString(" AND ")} " +
+                    "ORDER BY mn.conversation_id, mn.node_index, CAST(m.key AS INTEGER), CAST(s.key AS INTEGER) " +
+                    "LIMIT ?"
+                val cursor = try {
+                    db.query(SimpleSQLiteQuery(sql, bindArgs.toTypedArray()))
+                } catch (e: Exception) {
+                    error("SQL error: ${e.message?.take(200)}")
+                }
+                val colNames = cursor.columnNames
+                val rows = mutableListOf<JsonObject>()
+                var promptSum = 0L
+                var completionSum = 0L
+                var cachedSum = 0L
+                while (cursor.moveToNext()) {
+                    val row = buildJsonObject {
+                        for (col in colNames) {
+                            val idx = cursor.getColumnIndexOrThrow(col)
+                            when (cursor.getType(idx)) {
+                                android.database.Cursor.FIELD_TYPE_NULL -> put(col, JsonNull)
+                                android.database.Cursor.FIELD_TYPE_INTEGER -> put(col, JsonPrimitive(cursor.getLong(idx)))
+                                android.database.Cursor.FIELD_TYPE_FLOAT -> put(col, JsonPrimitive(cursor.getDouble(idx)))
+                                else -> put(col, JsonPrimitive(cursor.getString(idx)?.take(200) ?: ""))
+                            }
+                        }
+                    }
+                    rows.add(row)
+                    promptSum += row.longOrZero("prompt_tokens")
+                    completionSum += row.longOrZero("completion_tokens")
+                    cachedSum += row.longOrZero("cached_tokens")
+                }
+                cursor.close()
+                val result = buildJsonObject {
+                    put("rows", buildJsonArray { rows.forEach { add(it) } })
+                    put("returned", rows.size)
+                    put("summary", buildJsonObject {
+                        put("promptTokens", promptSum)
+                        put("completionTokens", completionSum)
+                        put("cachedTokens", cachedSum)
+                        put("totalTokens", promptSum + completionSum)
+                    })
+                    put(
+                        "note",
+                        if (rows.size == limit) {
+                            "limit reached; narrow by conversation_id or message_id"
+                        } else {
+                            "per-step usage from message_node.messages[].stepUsages"
+                        }
+                    )
+                }
+                listOf(UIMessagePart.Text(result.toString()))
+            }
             else -> error("Unknown action: $action")
         }
     },
 )
+
+/** 读取 JSON 行里的整数字段，缺失或不是数字时按 0 处理（NULL 列在这里是 JsonNull） */
+private fun JsonObject.longOrZero(key: String): Long = (this[key] as? JsonPrimitive)?.longOrNull ?: 0L

@@ -8,34 +8,34 @@ title: 本地工具：AI 的设备内工具集
 
 ## 工具总表
 
-工具调用在界面上显示中文雅称——`file` 显示为「书阁司卷」，`execute_python` 显示为「灵枢演算」：
+工具调用在界面上显示简洁的中文名——`file` 显示为「文件」，`execute_python` 显示为「运行 Python」：
 
-| 工具 | 雅称 | 说明 |
+| 工具 | 显示名 | 说明 |
 | --- | --- | --- |
-| `file` | 书阁司卷 | 统一文件工具：读 / 写 / patch / 列 / 搜 / 复制 / 移动 / 建目录 / 删除 |
-| `execute_command` | 乾纲令行 | 设备上执行 Shell 命令，返回 stdout / stderr / 退出码 |
-| `execute_python` | 灵枢演算 | 设备内隔离的 Python 执行（Chaquopy） |
-| `eval_javascript` | 锦囊码算 | 设备内 JavaScript 执行 |
-| `calculator` | 神机妙算 | 700+ 函数计算器（统计 / 金融 / 矩阵 / 微积分 / 物理） |
-| `database_query` | 天书检阅 | 只读 SQLite 查询本机数据库 |
-| `task_create` 等 | 布局落子 / 察势观局 / 阅尽楸枰 / 运筹帷幄 | 任务列表：创建 / 查询 / 列出 / 更新，复杂多步任务 AI 会自行建单 |
-| `web_fetch` | 摘星引卷 | 任意 URL 的 HTTP 请求（GET / POST / PUT / PATCH / DELETE） |
-| `scrape_web` | 剖页取真 | 抓取网页正文 |
-| `search_web` | 天网搜罗 | 联网搜索（走[搜索服务](/chat/search)配置） |
+| `file` | 文件 | 统一文件工具：读 / 写 / patch / 列 / 搜 / 复制 / 移动 / 建目录 / 删除 |
+| `execute_command` | 执行命令 | 设备上执行 Shell 命令，返回 stdout / stderr / 退出码 |
+| `execute_python` | 运行 Python | 设备内隔离的 Python 执行（Chaquopy） |
+| `eval_javascript` | 运行 JavaScript | 设备内 JavaScript 执行 |
+| `calculator` | 计算器 | 700+ 函数计算器（统计 / 金融 / 矩阵 / 微积分 / 物理） |
+| `database_query` | 数据库查询 | 只读 SQLite 查询本机数据库 |
+| `task_create` 等 | 创建任务 / 查看任务 / 任务列表 / 管理任务 | 任务列表：创建 / 查询 / 列出 / 更新，复杂多步任务 AI 会自行建单 |
+| `web_fetch` | 网页请求 | 任意 URL 的 HTTP 请求（GET / POST / PUT / PATCH / DELETE） |
+| `scrape_web` | 网页抓取 | 抓取网页正文 |
+| `search_web` | 网页搜索 | 联网搜索（走[搜索服务](/chat/search)配置） |
 | `check_code` | — | 代码检查 |
 | `diff_text` | — | 文本对比 |
 | `show_image` | — | 在对话中展示图片 |
-| `present_file` | 献卷呈览 | 通过系统分享面板分享文件 |
-| `clipboard` | 拾简掇墨 | 剪贴板读写（每次执行需审批） |
-| `get_screen_time` | 察屏知时 | 屏幕使用时间（限制查询范围且不输出包名） |
-| `get_time_info` | 察今知时 | 当前时间与时区 |
-| `ask_user` | 垂询问策 | AI 主动向你提问澄清 |
-| `memory_tool` | 心念归藏 | 记忆读写，支持 `list` 与 fact / episodic 区分 |
-| `conversation_search` | 探寻搜查 | 按语义检索历史对话 |
-| `recent_chats` | 溯源观澜 | 最近对话列表 |
-| `read_history_message` | 回溯拾遗 | 取回被[瞬态裁剪](/settings/huadeng)的历史消息原文 |
-| `judge` | Jev 明断 | 询问 [Jev 判断模型](/memory/jev)是非题 / 选择题 / 打分题 |
-| 情侣空间系列 | 观俪影轩 / 题俪影轩 / 双鲤日记 / 共读同赏 / 弦歌共聆 / 节庆铭记 等 | 见[情侣空间](/companion/couple-space)与[生活空间](/companion/life-space) |
+| `present_file` | 展示文件 | 通过系统分享面板分享文件 |
+| `clipboard` | 剪贴板 | 剪贴板读写（每次执行需审批） |
+| `get_screen_time` | 屏幕使用时间 | 屏幕使用时间（限制查询范围且不输出包名） |
+| `get_time_info` | 时间信息 | 当前时间与时区 |
+| `ask_user` | 询问用户 | AI 主动向你提问澄清 |
+| `memory_*` | 读取记忆 / 写入记忆 等 | 记忆读写，支持 `list` 与 fact / episodic 区分 |
+| `conversation_search` | 搜索对话 | 按语义检索历史对话 |
+| `recent_chats` | 最近对话 | 最近对话列表 |
+| `read_history_message` | 读取历史消息 | 取回被[瞬态裁剪](/settings/huadeng)的历史消息原文 |
+| `judge` | Jev 判断 | 询问 [Jev 判断模型](/memory/jev)是非题 / 选择题 / 打分题 |
+| 情侣空间系列 | 查看情侣空间 / 发布情侣空间 / 共享日记 / 共读 / 共听音乐 / 纪念日 等 | 见[情侣空间](/companion/couple-space)与[生活空间](/companion/life-space) |
 
 ## 系统提示词装配器
 

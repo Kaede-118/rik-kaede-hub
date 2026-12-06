@@ -1748,6 +1748,8 @@ private fun UIMessage.withStepStats(stepBase: UIMessage?, stepTime: Duration): U
     lastUsage = usage ?: stepBase?.lastUsage,
     generationTimeMs = (stepBase?.generationTimeMs ?: 0L) + stepTime.inWholeMilliseconds,
     stepCount = (stepBase?.stepCount ?: 0) + 1,
+    // 逐步明细：本步没回报 usage 也占一格（null），步序和 stepCount 对得上
+    stepUsages = stepBase?.stepUsages.orEmpty() + listOf(usage),
 )
 
 /**

@@ -231,6 +231,8 @@ private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UI
     // 上下文占用只看最后一次请求，usage 是多步累计值；本步没返回 usage 时沿用之前步骤的
     lastUsage = usage ?: stepBase.lastUsage,
     stepCount = (stepBase.stepCount ?: 0) + 1,
+    // 逐步明细：本步没回报 usage 也占一格（null），步序和 stepCount 对得上
+    stepUsages = stepBase.stepUsages + listOf(usage),
 )
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())

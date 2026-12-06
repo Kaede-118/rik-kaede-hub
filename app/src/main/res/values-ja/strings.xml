@@ -267,8 +267,8 @@
   <string name="chat_message_remove_favorite">お気に入りから削除</string>
   <string name="chat_message_tool_approve">承認</string>
   <string name="chat_message_tool_ask_questions">%d 件の質問</string>
-  <string name="chat_message_tool_call_generic">ツール %1$s を呼び出しました</string>
-  <string name="chat_message_tool_call_label">ツール %1$s を呼び出しました</string>
+  <string name="chat_message_tool_call_generic">%1$s</string>
+  <string name="chat_message_tool_call_label">%1$s</string>
   <string name="chat_message_tool_call_result">呼び出し結果</string>
   <string name="chat_message_tool_call_title">ツール呼び出し</string>
   <string name="chat_message_tool_clipboard_read">クリップボードを読み取り</string>
@@ -3101,6 +3101,7 @@
   <string name="chat_message_usage_steps">%1$d ステップ</string>
   <string name="chat_message_usage_context_short">%1$s コンテキスト</string>
   <string name="chat_message_usage_cached_short">(%1$s キャッシュ済み)</string>
+  <string name="chat_message_usage_cache_hit">ヒット率 %1$d%%</string>
   <string name="chat_message_usage_context">コンテキスト</string>
   <string name="chat_message_usage_step_count">ステップ</string>
   <string name="chat_message_usage_input">入力</string>

@@ -318,27 +318,29 @@ AlarmManager 精确闹钟 + WorkManager 兜底双通道，随机间隔（可设�
 
 | 工具 | 中文名 | 说明 |
 |---|---|---|
-| `file` | 书阁司卷 | 统一文件工具：读 / 写 / patch / 列 / 搜 / 复制 / 移动 / 建目录 / 删除 |
-| `execute_command` | 乾纲令行 | 设备上执行 Shell 命令，返回 stdout/stderr/退出码 |
-| `execute_python` | 灵枢演算 | 设备内隔离的 Python 执行（Chaquopy） |
-| `calculator` | 神机妙算 | 700+ 函数计算器（统计 / 金融 / 矩阵 / 微积分 / 物理） |
-| `database_query` | 天书检阅 | 只读 SQLite 查询本机数据库 |
-| `task_*` | 布局落子 / 运筹帷幄 | 任务列表创建 / 查询 / 更新 / 团队编排 |
-| `web_fetch` | 摘星引卷 | 任意 URL 的 HTTP 请求（GET/POST/PUT/PATCH/DELETE） |
-| `present_file` | 献卷呈览 | 通过系统分享面板分享文件 |
-| `read_history_message` | 回溯拾遗 | 取回被瞬态裁剪的历史消息原文（开启裁剪时注册） |
-| `device_toolbox` | 万象百宝囊 | 30 个设备工具的懒发现入口 |
-| `life_*` / `shared_*` / `*_couple_space` | 手札杂记 / 共读同赏 / 观俪影轩 等 | 生活空间与情侣空间操作 |
-| `memory_tool` / `conversation_search` / `recent_chats` | 心念归藏 / 探寻搜查 / 溯源观澜 | 记忆与对话检索 |
-| `judge` | Jev 明断 | 询问 Jev 判断模型是非题 / 选择题 / 打分题（见 [Jev 智能决策](#-jev-智能决策typesafe-system-one)） |
+| `file` | 文件 | 统一文件工具：读 / 写 / patch / 列 / 搜 / 复制 / 移动 / 建目录 / 删除 |
+| `execute_command` | 执行命令 | 设备上执行 Shell 命令，返回 stdout/stderr/退出码 |
+| `execute_python` | 运行 Python | 设备内隔离的 Python 执行（Chaquopy） |
+| `calculator` | 计算器 | 700+ 函数计算器（统计 / 金融 / 矩阵 / 微积分 / 物理） |
+| `database_query` | 数据库查询 | 只读 SQLite 查询本机数据库 |
+| `task_*` | 创建任务 / 管理任务 | 任务列表创建 / 查询 / 更新 / 团队编排 |
+| `web_fetch` | 网页请求 | 任意 URL 的 HTTP 请求（GET/POST/PUT/PATCH/DELETE） |
+| `present_file` | 展示文件 | 通过系统分享面板分享文件 |
+| `read_history_message` | 读取历史消息 | 取回被瞬态裁剪的历史消息原文（开启裁剪时注册） |
+| `device_toolbox` | 设备工具箱 | 30 个设备工具的懒发现入口 |
+| `life_*` / `shared_*` / `*_couple_space` | 生活备忘录 / 共读 / 查看情侣空间 等 | 生活空间与情侣空间操作 |
+| `memory_*` / `conversation_search` / `recent_chats` | 读取记忆 / 写入记忆 等 / 搜索对话 / 最近对话 | 记忆文件读写与对话检索 |
+| `judge` | Jev 判断 | 询问 Jev 判断模型是非题 / 选择题 / 打分题（见 [Jev 智能决策](#-jev-智能决策typesafe-system-one)） |
 
 另有**系统提示词装配器**（工具选用指南 / 工作守则）。
+
+**逐步用量明细**：每条助手消息在 `message_node.messages[].stepUsages` 里保存每一步自己的 prompt / completion / cached 用量（没回报的步骤占 null 位）；`database_query` 的 `usage` 动作会把它展开成带 `message_id`、`step_index` 的平坦行，可直接聚合算账。
 
 #### 工具调用兼容
 
 - **DSML 文本工具调用兼容**：模型不走 function calling、而是把调用写在正文里时，自动解析并执行，并从正文中清除标记
 - **工具别名映射**：`web_search` → `search_web` 等 DSML 惯用名自动映射到实际注册名
-- **工具中文雅称**：工具调用在界面上一律显示中文名（`web_search` → 联网搜索，`execute_python` → 灵枢演算）
+- **工具中文名**：工具调用在界面上一律显示简洁的中文名（`web_search` → 网页搜索，`execute_python` → 运行 Python）
 
 ### 💞 情感陪伴
 

@@ -294,7 +294,7 @@ object RequestSnapshotStore {
     /** 客户端专有字段：不会出现在上游请求体里，参与对比只会制造假分叉 */
     private val CLIENT_ONLY_KEYS = setOf(
         "id", "createdAt", "finishedAt", "modelId", "modelSnapshot",
-        "usage", "lastUsage", "generationTimeMs", "stepCount",
+        "usage", "lastUsage", "generationTimeMs", "stepCount", "stepUsages",
         "translation", "mvuData", "isContextCheckpoint", "isSynthetic",
         "annotations",
     )

@@ -34,6 +34,9 @@ data class UIMessage(
     val lastUsage: TokenUsage? = null,
     // 这条消息累计请求了多少次模型（多轮工具调用共用同一条消息）
     val stepCount: Int? = null,
+    // 每一步自己的 usage，按步序排列；元素为 null 表示该步服务商没有回报用量。
+    // 旧消息或旧备份没有这个字段，反序列化后是空列表
+    val stepUsages: List<TokenUsage?> = emptyList(),
     val translation: String? = null,
     /**
      * 该楼层的 MVU 变量快照（`stat_data` 整棵树，JSON 文本）。

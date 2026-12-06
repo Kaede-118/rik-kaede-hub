@@ -267,8 +267,8 @@
   <string name="chat_message_remove_favorite">Удалить из избранного</string>
   <string name="chat_message_tool_approve">Одобрить</string>
   <string name="chat_message_tool_ask_questions">Задать %d вопросов</string>
-  <string name="chat_message_tool_call_generic">Вызван инструмент %1$s</string>
-  <string name="chat_message_tool_call_label">Вызван инструмент %1$s</string>
+  <string name="chat_message_tool_call_generic">%1$s</string>
+  <string name="chat_message_tool_call_label">%1$s</string>
   <string name="chat_message_tool_call_result">Результат вызова</string>
   <string name="chat_message_tool_call_title">Вызов инструмента</string>
   <string name="chat_message_tool_clipboard_read">Читать буфер обмена</string>
@@ -3101,6 +3101,7 @@
   <string name="chat_message_usage_steps">%1$d шагов</string>
   <string name="chat_message_usage_context_short">%1$s конт.</string>
   <string name="chat_message_usage_cached_short">(%1$s из кэша)</string>
+  <string name="chat_message_usage_cache_hit">Попадание %1$d%%</string>
   <string name="chat_message_usage_context">Контекст</string>
   <string name="chat_message_usage_step_count">Шаги</string>
   <string name="chat_message_usage_input">Ввод</string>

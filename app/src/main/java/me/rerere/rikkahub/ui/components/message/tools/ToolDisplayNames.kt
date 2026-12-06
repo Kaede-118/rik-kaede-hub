@@ -1,114 +1,171 @@
 package me.rerere.rikkahub.ui.components.message.tools
 
 import java.util.Locale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
- * 工具显示名：把内部英文工具名映射为中文雅称，仅用于 UI 展示（工具调用气泡、
- * 生成状态等），不改变发送给模型的实际工具名。
+ * 工具显示名：把内部英文工具名映射为简洁的中文名称，仅用于 UI 展示（工具调用气泡、
+ * 生成状态、通知栏等），不改变发送给模型的实际工具名。
  * 未登记的工具（MCP / 插件等）原样显示原名；MCP 工具（mcp__服务__工具）
  * 会先剥离服务前缀再尝试映射。
+ * 映射表只放“一眼看懂用途”的直白名称，不追求文采。
  */
 private val exactNames = mapOf(
     // ── 记忆 / 对话检索 ──
-    "conversation_search" to "探寻搜查",
-    "recent_chats" to "溯源观澜",
-    "read_history_message" to "回溯拾遗",
-    "memory_tool" to "心念归藏",
-    "database_query" to "天书检阅",
+    "conversation_search" to "搜索对话",
+    "recent_chats" to "最近对话",
+    "read_history_message" to "读取历史消息",
+    "memory_tool" to "记忆",
+    // 记忆文件是六个独立工具，逐个命名，不再全部挤成「记忆」
+    "memory_read" to "读取记忆",
+    "memory_write" to "写入记忆",
+    "memory_str_replace" to "替换记忆内容",
+    "memory_append" to "追加记忆",
+    "memory_delete" to "删除记忆",
+    "memory_list" to "列出记忆文件",
+    "conversation_read" to "读取会话记录",
+    "database_query" to "数据库查询",
     // ── 网络 ──
-    "search_web" to "天网搜罗",
-    "web_search" to "天网搜罗",
-    "scrape_web" to "剖页取真",
-    "web_fetch" to "摘星引卷",
-    "open_url" to "御风遨游",
-    "download_file" to "纳卷入库",
-    "share" to "传阅千里",
+    "search_web" to "网页搜索",
+    "web_search" to "网页搜索",
+    "scrape_web" to "网页抓取",
+    "web_fetch" to "网页请求",
+    "open_url" to "打开链接",
+    "download_file" to "下载文件",
+    "share" to "分享",
     // ── 计算与代码 ──
-    "calculator" to "神机妙算",
-    "execute_python" to "灵枢演算",
-    "eval_javascript" to "锦囊码算",
-    "execute_command" to "乾纲令行",
+    "calculator" to "计算器",
+    "execute_python" to "运行 Python",
+    "eval_javascript" to "运行 JavaScript",
+    "execute_command" to "执行命令",
+    "check_code" to "代码检查",
+    "diff_text" to "文本对比",
+    // ── 工作区（四个独立工具，不能都叫「工作区」）──
+    "workspace_read_file" to "读取工作区文件",
+    "workspace_write_file" to "写入工作区文件",
+    "workspace_edit_file" to "编辑工作区文件",
+    "workspace_shell" to "执行工作区命令",
     // ── Jev 判断 ──
-    "judge" to "Jev 明断",
+    "judge" to "Jev 判断",
     // ── 技能 / 系统 ──
-    "use_skill" to "秘技启封",
-    "present_file" to "献卷呈览",
-    "text_to_speech" to "清音雅颂",
-    "get_time_info" to "察今知时",
-    "clipboard_tool" to "拾简掇墨",
-    "clipboard" to "拾简掇墨",
-    "ask_user" to "垂询问策",
-    "device_toolbox" to "万象百宝囊",
-    "post_notification" to "张榜示谕",
-    "show_toast" to "浮语掠影",
-    "vibrate" to "震机传讯",
-    "file" to "书阁司卷",
-    "calendar_create" to "历上添程",
-    "calendar_query" to "翻历查程",
-    "get_screen_time" to "察屏知时",
+    "use_skill" to "使用技能",
+    "present_file" to "展示文件",
+    "text_to_speech" to "语音朗读",
+    "get_time_info" to "时间信息",
+    "clipboard_tool" to "剪贴板",
+    "clipboard" to "剪贴板",
+    "ask_user" to "询问用户",
+    "device_toolbox" to "设备工具箱",
+    "post_notification" to "发送通知",
+    "show_toast" to "弹出提示",
+    "vibrate" to "震动",
+    "phone_use" to "手机操作",
+    "file" to "文件",
+    "calendar_create" to "新建日程",
+    "calendar_query" to "查询日程",
+    "get_screen_time" to "屏幕使用时间",
     // ── 生活陪伴 ──
-    "life_calendar" to "岁时录",
-    "life_memo" to "手札杂记",
-    "shared_reading" to "共读同赏",
-    "shared_music" to "弦歌共聆",
-    "shared_diary" to "双鲤日记",
-    "anniversary_book" to "节庆铭记",
-    "read_couple_space" to "观俪影轩",
-    "post_couple_space" to "题俪影轩",
-    "comment_couple_space" to "附骥留评",
-    "delete_couple_space_post" to "拭去旧题",
+    "life_calendar" to "生活日历",
+    "life_memo" to "生活备忘录",
+    "shared_reading" to "共读",
+    "shared_music" to "共听音乐",
+    "shared_diary" to "共享日记",
+    "anniversary_book" to "纪念日",
+    "read_couple_space" to "查看情侣空间",
+    "post_couple_space" to "发布情侣空间",
+    "comment_couple_space" to "评论情侣空间",
+    "delete_couple_space_post" to "删除情侣空间动态",
     // ── 任务 ──
-    "task_create" to "布局落子",
-    "task_get" to "察势观局",
-    "task_list" to "阅尽楸枰",
-    "task_mgmt" to "运筹帷幄",
-    // ── 设备百宝囊 ──
-    "control_music" to "掌乐司音",
-    "launch_app" to "启阁唤灵",
-    "set_alarm" to "晨钟司唤",
-    "set_timer" to "定时刻漏",
-    "set_torch" to "燃炬照明",
-    "set_brightness" to "调光弄影",
-    "set_volume" to "调声控量",
-    "set_wallpaper" to "换屏易景",
-    "get_battery_info" to "察元探能",
-    "get_storage_info" to "察仓量廪",
-    "get_wifi_info" to "察网通灵",
-    "get_location" to "寻踪定域",
-    "get_audio_info" to "察音辨声",
-    "get_volume" to "察声闻量",
-    "get_brightness" to "察光测亮",
-    "get_telephony_info" to "察讯通络",
-    "read_sensor" to "机枢感测",
-    "list_sensors" to "遍察机枢",
-    "scan_media" to "摄录巡检",
-    "open_file" to "开函展卷",
-    "read_sms" to "启缄阅信",
-    "list_contacts" to "阅名册通讯",
-    "search_contacts" to "名册寻人",
-    "list_call_log" to "阅往来电录",
+    "task_create" to "创建任务",
+    "task_get" to "查看任务",
+    "task_list" to "任务列表",
+    "task_mgmt" to "管理任务",
+    // ── 设备工具箱 ──
+    "control_music" to "控制音乐",
+    "launch_app" to "打开应用",
+    "set_alarm" to "设置闹钟",
+    "set_timer" to "设置计时器",
+    "set_torch" to "手电筒",
+    "set_brightness" to "设置亮度",
+    "set_volume" to "设置音量",
+    "set_wallpaper" to "设置壁纸",
+    "get_battery_info" to "电池信息",
+    "get_storage_info" to "存储信息",
+    "get_wifi_info" to "Wi-Fi 信息",
+    "get_location" to "获取位置",
+    "get_audio_info" to "音频信息",
+    "get_volume" to "获取音量",
+    "get_brightness" to "获取亮度",
+    "get_telephony_info" to "通信信息",
+    "read_sensor" to "读取传感器",
+    "list_sensors" to "传感器列表",
+    "scan_media" to "扫描媒体",
+    "open_file" to "打开文件",
+    "read_sms" to "读取短信",
+    "list_contacts" to "联系人列表",
+    "search_contacts" to "搜索联系人",
+    "list_call_log" to "通话记录",
     // ── 设置 / 插件创作 ──
-    "settings_control" to "设界执令",
-    "plugin_author" to "造化编器",
-    "load_tools" to "启封新器",
+    "settings_control" to "设置控制",
+    "plugin_author" to "编写插件",
+    "load_tools" to "加载工具",
+    // ── 显示 / 子任务 ──
+    "chart_display" to "图表展示",
+    "show_image" to "展示图片",
+    "delegate_agent" to "派发子任务",
+    "check_subagent" to "查看子任务",
 )
 
 private val prefixNames = mapOf(
-    "file_write" to "布墨成书",
-    "file_read" to "启卷览文",
-    "file_list" to "遍历书阁",
-    "file_copy" to "副本留影",
-    "file_move" to "移笥归档",
-    "file_mkdir" to "辟阁立阁",
-    "file_delete" to "焚简毁牍",
-    "file_search" to "遍检千卷",
-    "workspace_" to "书斋运筹",
-    "memory_" to "心念归藏",
-    "task_" to "运筹帷幄",
-    "plugin_" to "插件注入",
+    "file_write" to "写入文件",
+    "file_read" to "读取文件",
+    "file_list" to "文件列表",
+    "file_copy" to "复制文件",
+    "file_move" to "移动文件",
+    "file_mkdir" to "新建文件夹",
+    "file_delete" to "删除文件",
+    "file_search" to "搜索文件",
+    "workspace_" to "工作区",
+    "memory_" to "记忆",
+    "task_" to "任务",
+    "plugin_" to "插件",
 )
 
-fun toolDisplayName(toolName: String): String {
+/**
+ * 取得工具在界面上的显示名。
+ *
+ * 元工具（`file`、`device_toolbox`）会再拼上具体动作，例如「文件 · 写入」
+ * 「设备工具箱 · 手电筒」；拿不到参数或不是中文环境时只返回工具名。
+ *
+ * @param toolName 内部工具名，可能是普通工具名，也可能是 MCP 的 mcp__服务__工具 形式。
+ * @param arguments 本次调用的入参；为 null 时只显示工具名。
+ * @return 中文环境下返回映射后的中文名（未登记则返回原名或 MCP 工具本名）；
+ *         非中文环境返回下划线转空格并首字母大写的英文名。
+ */
+fun toolDisplayName(toolName: String, arguments: JsonElement? = null): String {
+    val base = baseToolDisplayName(toolName)
+    if (arguments == null || !Locale.getDefault().language.startsWith("zh")) return base
+    val action = when (toolName) {
+        "file" -> fileActionLabel(arguments)
+        "device_toolbox" -> deviceToolboxLabel(arguments)
+        else -> null
+    }
+    return action?.let { "$base · $it" } ?: base
+}
+
+/** [toolDisplayName] 的字符串入参重载：工具入参以 JSON 文本保存时用这个。 */
+fun toolDisplayName(toolName: String, input: String?): String {
+    // 只有元工具需要看参数，其余工具直接返回名字，避免每帧都解析一遍 JSON
+    if (toolName != "file" && toolName != "device_toolbox") return baseToolDisplayName(toolName)
+    val arguments = input?.let { text -> runCatching { displayJson.parseToJsonElement(text) }.getOrNull() }
+    return toolDisplayName(toolName, arguments)
+}
+
+private fun baseToolDisplayName(toolName: String): String {
     if (!Locale.getDefault().language.startsWith("zh")) {
         val raw = if (toolName.startsWith("mcp__")) {
             toolName.substringAfter("mcp__", "").substringAfter("__", "")
@@ -137,4 +194,39 @@ fun toolDisplayName(toolName: String): String {
         if (label.isNotEmpty() && toolName.startsWith(prefix)) return label
     }
     return toolName
+}
+
+/** 只用于解析元工具入参，结构不匹配时按无参数处理 */
+private val displayJson = Json { ignoreUnknownKeys = true }
+
+/** `file` 工具的 action → 中文动作名 */
+private val fileActionLabels = mapOf(
+    "read" to "读取",
+    "write" to "写入",
+    "list" to "列出",
+    "search" to "搜索",
+    "copy" to "复制",
+    "move" to "移动",
+    "mkdir" to "新建目录",
+    "delete" to "删除",
+    "patch" to "修改",
+)
+
+private fun actionOf(arguments: JsonElement): String? =
+    ((arguments as? JsonObject)?.get("action") as? JsonPrimitive)?.contentOrNull
+
+private fun fileActionLabel(arguments: JsonElement): String? {
+    val action = actionOf(arguments) ?: return null
+    return fileActionLabels[action]
+}
+
+/** 设备工具箱按内部工具名取映射（如 set_torch → 手电筒），查询目录时显示「工具列表」 */
+private fun deviceToolboxLabel(arguments: JsonElement): String? {
+    val obj = arguments as? JsonObject ?: return null
+    return when (actionOf(arguments)) {
+        "list" -> "工具列表"
+        "run" -> (obj["tool"] as? JsonPrimitive)?.contentOrNull
+            ?.let { inner -> exactNames[inner] ?: inner.substringAfterLast("__") }
+        else -> null
+    }
 }

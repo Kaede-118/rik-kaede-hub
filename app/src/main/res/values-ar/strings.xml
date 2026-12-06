@@ -269,8 +269,8 @@
   <string name="chat_message_tool_ask_questions">اطرح %d أسئلة</string>
   <string name="chat_message_tool_calendar_create">إنشاء حدث: %1$s</string>
   <string name="chat_message_tool_calendar_query">الاستعلام عن أحداث التقويم</string>
-  <string name="chat_message_tool_call_generic">تم استدعاء الأداة %1$s</string>
-  <string name="chat_message_tool_call_label">تم استدعاء الأداة %1$s</string>
+  <string name="chat_message_tool_call_generic">%1$s</string>
+  <string name="chat_message_tool_call_label">%1$s</string>
   <string name="chat_message_tool_call_result">نتيجة الاستدعاء</string>
   <string name="chat_message_tool_call_title">استدعاء أداة</string>
   <string name="chat_message_tool_clipboard_read">قراءة الحافظة</string>
@@ -1642,6 +1642,7 @@
   <string name="chat_message_usage_steps">%1$d خطوات</string>
   <string name="chat_message_usage_context_short">%1$s سياق</string>
   <string name="chat_message_usage_cached_short">(%1$s مخزّن مؤقتًا)</string>
+  <string name="chat_message_usage_cache_hit">معدل الإصابة %1$d%%</string>
   <string name="chat_message_usage_context">السياق</string>
   <string name="chat_message_usage_step_count">الخطوات</string>
   <string name="chat_message_usage_input">الإدخال</string>
