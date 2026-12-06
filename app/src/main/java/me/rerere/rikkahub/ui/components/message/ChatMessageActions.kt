@@ -216,7 +216,13 @@ fun ColumnScope.ChatMessageActionButtons(
 
         if (display.showDateTimeInMessage && !hidden(display.hideMessageTimeButton)) {
             Text(
-                text = message.createdAt.toJavaLocalDateTime().toMessageTimeString(),
+                // 助手消息显示首 token 到达时间：开始请求 + TTFT，与首字延迟同一口径
+                text = run {
+                    val offsetMs = if (message.role == MessageRole.ASSISTANT) message.ttftMs ?: 0L else 0L
+                    message.createdAt.toJavaLocalDateTime()
+                        .plusNanos(offsetMs * 1_000_000)
+                        .toMessageTimeString()
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 maxLines = 1,

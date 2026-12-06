@@ -49,6 +49,8 @@ data class Settings(
     val developerMode: Boolean = false,
     val displaySetting: DisplaySetting = DisplaySetting(),
     val networkSetting: NetworkSetting = NetworkSetting(),
+    // 成本预估的 token 单价（元 / 百万 token）
+    val costSetting: CostSetting = CostSetting(),
     val huadengSettings: HuaDengSettings = HuaDengSettings(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
@@ -205,6 +207,20 @@ data class NetworkSetting(
     val proxyPassword: String = "",
     val enableAutoRetry: Boolean = true,
 )
+
+/**
+ * 成本预估：按 token 单价估算消息成本，单位统一为「元 / 百万 token」。
+ * 三项都为 0 时视为未配置，界面不展示成本。
+ */
+@Serializable
+data class CostSetting(
+    val cachePricePerMillion: Double = 0.0,
+    val inputPricePerMillion: Double = 0.0,
+    val outputPricePerMillion: Double = 0.0,
+) {
+    val isConfigured: Boolean
+        get() = cachePricePerMillion > 0 || inputPricePerMillion > 0 || outputPricePerMillion > 0
+}
 
 /**
  * 华灯设置：全局兼容/辅助功能开关。

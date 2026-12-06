@@ -60,6 +60,8 @@ data class ModelUsageItem(
 data class UsageStats(
     val range: UsageRange,
     val totals: UsageTotals,
+    /** 聊天流式请求的平均首 token 延迟（毫秒），没有样本时为 null */
+    val averageTtftMs: Double?,
     val points: List<UsagePoint>,
     val byMonth: Boolean,
     val models: List<ModelUsageItem>,
@@ -153,6 +155,7 @@ class StatsVM(
             _usage.value = UsageStats(
                 range = range,
                 totals = totals,
+                averageTtftMs = usageRecordDAO.getAverageChatTtftMs(since),
                 points = points,
                 byMonth = byMonth,
                 models = models,

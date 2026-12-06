@@ -15,6 +15,7 @@ import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.rikkahub.data.db.dao.UsageRecordDAO
 import me.rerere.rikkahub.data.db.entity.UsageRecordEntity
+import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
 private const val TAG = "UsageRecorder"
@@ -50,7 +51,13 @@ class UsageRecorder(
     fun <T : ProviderSetting> wrap(provider: Provider<T>, tag: UsageTag): Provider<T> =
         UsageRecordingProvider(provider, tag)
 
-    private fun record(tag: UsageTag, providerSetting: ProviderSetting, params: TextGenerationParams, usage: TokenUsage) {
+    private fun record(
+        tag: UsageTag,
+        providerSetting: ProviderSetting,
+        params: TextGenerationParams,
+        usage: TokenUsage,
+        ttftMs: Int? = null,
+    ) {
         if (usage.promptTokens <= 0 && usage.completionTokens <= 0) return
         val record = UsageRecordEntity(
             createdAt = System.currentTimeMillis(),
@@ -63,6 +70,7 @@ class UsageRecorder(
             promptTokens = usage.promptTokens,
             completionTokens = usage.completionTokens,
             cachedTokens = usage.cachedTokens,
+            ttftMs = ttftMs,
         )
         // Room 的 suspend 写入自己会切到后台线程
         scope.launch {
@@ -91,14 +99,20 @@ class UsageRecorder(
             val upstream = delegate.streamText(providerSetting, messages, params)
             return flow {
                 // 同一次请求里的 usage 是逐步更新的快照，按 merge 合并；中途取消或出错时已经产生的用量也要记下
+                val started = TimeSource.Monotonic.markNow()
                 var usage: TokenUsage? = null
+                // 首 token 延迟：从拿到 flow 到第一个非 usage chunk；非流式请求没有
+                var ttftMs: Int? = null
                 try {
                     upstream.collect { chunk ->
+                        if (ttftMs == null && chunk !is StreamChunk.Usage) {
+                            ttftMs = started.elapsedNow().inWholeMilliseconds.toInt()
+                        }
                         if (chunk is StreamChunk.Usage) usage = usage.merge(chunk.usage)
                         emit(chunk)
                     }
                 } finally {
-                    usage?.let { record(tag, providerSetting, params, it) }
+                    usage?.let { record(tag, providerSetting, params, it, ttftMs) }
                 }
             }
         }

@@ -55,6 +55,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ChartColumn
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Message01
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.PercentCircle
 import me.rerere.hugeicons.stroke.Rocket01
 import me.rerere.hugeicons.stroke.Upload02
@@ -459,6 +460,17 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
                 } else {
                     "-"
                 },
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            StatCard(
+                modifier = Modifier.weight(1f),
+                icon = HugeIcons.Clock01,
+                label = stringResource(R.string.stats_page_average_ttft),
+                value = usage.averageTtftMs?.let { "%.1fs".format(it / 1000.0) } ?: "-",
             )
         }
     }

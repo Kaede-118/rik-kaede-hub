@@ -234,6 +234,8 @@ data class MessageDto(
     // usage 是多步累计值，lastUsage 是最后一次请求自己的
     val lastUsage: TokenUsage? = null,
     val stepCount: Int? = null,
+    // 首步首 token 延迟（毫秒），非流式或旧消息为空
+    val ttftMs: Long? = null,
     val translation: String? = null,
     val isContextCheckpoint: Boolean = false,
 )
@@ -379,6 +381,7 @@ fun UIMessage.toDto() = MessageDto(
     generationTimeMs = generationTimeMs,
     lastUsage = lastUsage,
     stepCount = stepCount,
+    ttftMs = ttftMs,
     translation = translation,
     isContextCheckpoint = isContextCheckpoint,
 )

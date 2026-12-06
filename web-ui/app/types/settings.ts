@@ -99,6 +99,13 @@ export interface McpServerConfig {
   [key: string]: unknown;
 }
 
+export interface CostSetting {
+  cachePricePerMillion: number;
+  inputPricePerMillion: number;
+  outputPricePerMillion: number;
+  [key: string]: unknown;
+}
+
 export type ModelType = "CHAT" | "IMAGE" | "EMBEDDING";
 export type ModelModality = "TEXT" | "IMAGE";
 export type ModelAbility = "TOOL" | "REASONING";
@@ -112,6 +119,8 @@ export interface ProviderModel {
   id: string;
   modelId: string;
   displayName: string;
+  /** 上下文窗口（token），后端默认 1_000_000 */
+  contextLength?: number;
   type: ModelType;
   inputModalities?: ModelModality[];
   outputModalities?: ModelModality[];
@@ -140,6 +149,8 @@ export interface SearchServiceOption {
  */
 export interface Settings {
   dynamicColor: boolean;
+  /** 成本预估单价（元 / 百万 token） */
+  costSetting?: CostSetting;
   themeId: string;
   developerMode: boolean;
   displaySetting: DisplaySetting;

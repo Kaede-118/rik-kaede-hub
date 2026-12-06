@@ -13,8 +13,13 @@ export interface ChatMessageAvatarRowProps {
   model?: ProviderModel | null;
 }
 
-function formatMessageTimestamp(createdAt: string, locale?: string): string | null {
-  const timestamp = Date.parse(createdAt);
+function formatMessageTimestamp(
+  createdAt: string,
+  ttftMs?: number | null,
+  locale?: string,
+): string | null {
+  // 助手消息显示首 token 到达时间：开始请求 + TTFT，与首字延迟同一口径
+  const timestamp = Date.parse(createdAt) + (ttftMs ?? 0);
   if (Number.isNaN(timestamp)) return null;
 
   return new Intl.DateTimeFormat(locale || undefined, {
@@ -37,7 +42,11 @@ export function ChatMessageAvatarRow({
     return null;
   }
 
-  const createdAtLabel = formatMessageTimestamp(message.createdAt, i18n.language);
+  const createdAtLabel = formatMessageTimestamp(
+    message.createdAt,
+    message.role === "ASSISTANT" ? message.ttftMs : null,
+    i18n.language,
+  );
 
   if (message.role === "USER") {
     if (!displaySetting?.showUserAvatar) {

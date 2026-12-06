@@ -40,4 +40,7 @@ data class UsageRecordEntity(
     val completionTokens: Int,
     @ColumnInfo("cached_tokens")
     val cachedTokens: Int,
+    // 流式请求从发出到首个响应 token 的耗时；非流式或未测得时为空
+    @ColumnInfo("ttft_ms")
+    val ttftMs: Int? = null,
 )

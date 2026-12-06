@@ -151,6 +151,8 @@ fun ChatMessage(
     onClearTranslation: (UIMessage) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    /** 会话累计到本条消息为止的总成本（元）；拿不到时为空 */
+    conversationCost: Double? = null,
     /** 原生模式（NATIVE）传 false：不建 WebView，卡片按纯文本显示。 */
     renderCards: Boolean = true,
 ) {
@@ -261,7 +263,7 @@ fun ChatMessage(
         )
 
         ProvideTextStyle(textStyle) {
-            ChatMessageNerdLine(message = message)
+            ChatMessageNerdLine(message = message, conversationCost = conversationCost)
         }
 
     }

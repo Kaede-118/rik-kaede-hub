@@ -66,6 +66,7 @@ import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.GraduationCap
 import me.rerere.hugeicons.stroke.MessageMultiple01
+import me.rerere.hugeicons.stroke.MoneyBag02
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Megaphone01
 import me.rerere.hugeicons.stroke.Moon02
@@ -207,6 +208,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         leadingContent = { CardGroupIcon(HugeIcons.BookOpen02, containerColor = containerColor, contentColor = contentColor) },
                         supportingContent = { Text(stringResource(R.string.setting_page_tavern_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_page_tavern)) },
+                    )
+                    item(
+                        onClick = { navController.navigate(Screen.SettingCost) },
+                        leadingContent = { CardGroupIcon(HugeIcons.MoneyBag02, containerColor = containerColor, contentColor = contentColor) },
+                        supportingContent = { Text(stringResource(R.string.setting_page_cost_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_page_cost)) },
                     )
                 }
             }

@@ -110,6 +110,7 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.estimatedCost
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.withConversation
 import me.rerere.rikkahub.data.model.FrontendCardMode
@@ -295,6 +296,20 @@ private fun ChatListNormal(
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
+    // 会话累计成本（截至每个节点）：行内只显示单轮，详情窗口显示累计到本条为止的总成本
+    val cumulativeCostByNode = remember(conversation.messageNodes, settings.costSetting) {
+        if (!settings.costSetting.isConfigured) {
+            emptyMap()
+        } else {
+            var running = 0.0
+            buildMap {
+                conversation.messageNodes.forEach { node ->
+                    node.currentMessage.usage?.let { running += it.estimatedCost(settings.costSetting) }
+                    put(node.id, running)
+                }
+            }
+        }
+    }
     var isRecentScroll by remember { mutableStateOf(false) }
     val conversationUpdated by rememberUpdatedState(conversation)
     val density = LocalDensity.current
@@ -447,6 +462,7 @@ private fun ChatListNormal(
                                 loading = loading && index == lastMessageIndex,
                                 // 官方深度语义：最新一条为 0，向前递增
                                 messageDepth = lastMessageIndex - index,
+                                conversationCost = cumulativeCostByNode[node.id],
                                 onRegenerate = {
                                     onRegenerate(node.currentMessage)
                                 },

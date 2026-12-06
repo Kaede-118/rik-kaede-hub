@@ -157,6 +157,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingSpeechPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTtsPlaybackPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWebPage
 import me.rerere.rikkahub.ui.pages.setting.SettingWeixinBotPage
+import me.rerere.rikkahub.ui.pages.setting.SettingCostPage
 import me.rerere.rikkahub.ui.pages.setting.SettingHuaDengCompatPage
 import me.rerere.rikkahub.ui.pages.setting.SettingHuaDengPage
 import me.rerere.rikkahub.ui.pages.setting.SettingTavernPage
@@ -707,6 +708,10 @@ class RouteActivity : ComponentActivity() {
                                 SettingHuaDengCompatPage()
                             }
 
+                            entry<Screen.SettingCost> {
+                                SettingCostPage()
+                            }
+
                             entry<Screen.SettingJev> {
                                 SettingJevPage()
                             }
@@ -980,6 +985,7 @@ private fun Screen.isSettingScreen(): Boolean = when (this) {
     Screen.SettingMedia, Screen.SettingMcp, Screen.SettingDonate,
     Screen.SettingFiles, Screen.SettingWeb, Screen.SettingTavern,
     Screen.SettingTavernRegex, Screen.SettingHuaDeng, Screen.SettingHuaDengCompat,
+    Screen.SettingCost,
     Screen.SettingJev, Screen.SettingSecurity, Screen.SettingBrowser,
     Screen.SettingWeixinBot, Screen.SettingQqBot, Screen.SettingProactiveMessage,
     Screen.SettingPreRequestHook,
@@ -1089,6 +1095,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object SettingPreferencesGeneral : Screen
+
+    @Serializable
+    data object SettingCost : Screen
 
     @Serializable
     data object SettingPreferencesUI : Screen

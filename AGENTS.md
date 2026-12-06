@@ -6,6 +6,12 @@ RikkaHub is a native Android LLM chat client that supports switching between dif
 for conversations.
 Built with Jetpack Compose, Kotlin, and follows Material 3 Expressive (MD3 Expressive) design language.
 
+## 交接文件（每个新窗口先读）
+
+**开工前先读 `docs/HANDOFF-*.md` 中最新的一份**（按文件名日期排序），了解上一窗口做了什么、当前卡在哪、下一步是什么，再开始动手。交接文件被 `.gitignore` 忽略，只存在于本机，不进版本控制。
+
+阶段性任务收尾时新建 `docs/HANDOFF-<YYYYMMDD>-<主题>.md`，至少写：一句话现状、分支与提交、已完成、关键决策 / 坑、遗留项、验证方法。按日期新增，不要覆盖旧交接。
+
 ## Design Language
 
 The UI follows Material 3 Expressive. New and reworked screens should match it rather than the older baseline
@@ -52,7 +58,8 @@ adb install -r app\build\outputs\apk\localRelease\app-localRelease.apk
 - `-Phdguard.skipCheck=true` 在 pwsh 里会被拆成两个参数，别用命令行写法。
 - AGP 拒绝非 ASCII 路径，`gradle.properties` 已设 `android.overridePathCheck=true`。
 - 不要用 `Select-Object -First N` 截断 gradle 输出（会提前关掉管道），需要限输出就先重定向到文件再读。
-- 改了 Room 实体并完成构建后，跑 `$env:PYTHONUTF8='1'; python tools/generate_db_schema.py` 同步 schema 生成物（Windows 默认 GBK 会报 UnicodeDecodeError）。
+- WebUI 构建报 `remove ...\Temp\esbuild-...: Access is denied` 时，把 `$env:TMP` / `$env:TEMP` 指到 `%USERPROFILE%\.dsh\temp\node-tmp` 再构建（esbuild 临时文件被占用或被权限拦）。
+- 改了 Room 实体（加表/列、升版本）时按两阶段构建：① `.gradlew :app:kspLocalReleaseKotlin` 让 Room 导出新 `app/schemas/.../<版本>.json`；② `$env:PYTHONUTF8='1'; python tools/generate_db_schema.py` 更新 `AppDatabaseSchema.kt` / identity hash；③ 再完整 `assembleLocalRelease`。顺序反了的话，迁移里的结构收敛会按旧 schema 把新列删掉，启动即 schema 校验失败。
 
 ## Module Structure
 

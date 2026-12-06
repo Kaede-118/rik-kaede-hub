@@ -3,6 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/ui/select";
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -11,6 +18,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Textarea } from "~/components/ui/textarea";
+import { CUSTOM_THEME_PRESETS } from "~/components/custom-theme-presets";
 import type { CustomThemeCss } from "~/components/theme-provider";
 
 const CUSTOM_THEME_EDITOR_ROWS = 14;
@@ -40,6 +48,8 @@ export function CustomThemeDialog({
   const [cssDraft, setCssDraft] = React.useState(() =>
     mergeThemeCss(initialCss.light, initialCss.dark),
   );
+  // 预设下拉：选中后把对应 CSS 填进编辑器，仍可继续手改
+  const [presetId, setPresetId] = React.useState("custom");
 
   React.useEffect(() => {
     if (!open) {
@@ -47,6 +57,7 @@ export function CustomThemeDialog({
     }
 
     setCssDraft(mergeThemeCss(initialCss.light, initialCss.dark));
+    setPresetId("custom");
   }, [initialCss.light, initialCss.dark, open]);
 
   return (
@@ -59,15 +70,46 @@ export function CustomThemeDialog({
 
         <div className="space-y-4">
           <div className="space-y-2">
-            <div className="text-sm font-medium">{t("custom_theme_dialog.theme_variables")}</div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-sm font-medium">
+                {t("custom_theme_dialog.theme_variables")}
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {t("custom_theme_dialog.preset_label")}
+                </span>
+                <Select
+                  value={presetId}
+                  onValueChange={(value) => {
+                    setPresetId(value);
+                    const preset = CUSTOM_THEME_PRESETS.find((item) => item.id === value);
+                    if (preset?.css) {
+                      setCssDraft(preset.css);
+                    }
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-36 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CUSTOM_THEME_PRESETS.map((preset) => (
+                      <SelectItem key={preset.id} value={preset.id}>
+                        {t(preset.labelKey)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
             <Textarea
               value={cssDraft}
               onChange={(event) => {
                 setCssDraft(event.target.value);
+                setPresetId("custom");
               }}
               placeholder={t("custom_theme_dialog.theme_placeholder")}
               rows={CUSTOM_THEME_EDITOR_ROWS}
-              className="field-sizing-fixed h-56 max-h-56 overflow-y-auto font-mono text-xs"
+              className="field-sizing-content min-h-56 max-h-[60svh] overflow-y-auto font-mono text-xs"
             />
           </div>
 

@@ -37,6 +37,8 @@ data class UIMessage(
     // 每一步自己的 usage，按步序排列；元素为 null 表示该步服务商没有回报用量。
     // 旧消息或旧备份没有这个字段，反序列化后是空列表
     val stepUsages: List<TokenUsage?> = emptyList(),
+    // 首步从请求发出到第一个响应 token 的耗时；多步消息只记第一步，非流式请求为空
+    val ttftMs: Long? = null,
     val translation: String? = null,
     /**
      * 该楼层的 MVU 变量快照（`stat_data` 整棵树，JSON 文本）。

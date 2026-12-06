@@ -80,6 +80,8 @@ export interface MessageDto {
   lastUsage?: TokenUsage | null;
   /** 这条消息累计请求了多少次模型 */
   stepCount?: number | null;
+  /** 首步首 token 延迟（毫秒），非流式或旧消息为空 */
+  ttftMs?: number | null;
   translation?: string | null;
   /** 压缩检查点：此消息是它之前全部历史的摘要，之前的消息不再发送给模型 */
   isContextCheckpoint?: boolean;

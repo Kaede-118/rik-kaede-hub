@@ -3102,6 +3102,8 @@
   <string name="chat_message_usage_context_short">%1$s 컨텍스트</string>
   <string name="chat_message_usage_cached_short">(%1$s 캐시됨)</string>
   <string name="chat_message_usage_cache_hit">적중률 %1$d%%</string>
+  <string name="chat_message_usage_ttft">TTFT %1$s</string>
+  <string name="chat_message_usage_ttft_label">TTFT</string>
   <string name="chat_message_usage_context">컨텍스트</string>
   <string name="chat_message_usage_step_count">단계</string>
   <string name="chat_message_usage_input">입력</string>
@@ -3118,6 +3120,7 @@
   <string name="stats_page_range_90d">90일</string>
   <string name="stats_page_range_all">전체</string>
   <string name="stats_page_cache_hit_rate">캐시 적중률</string>
+  <string name="stats_page_average_ttft">평균 TTFT</string>
   <string name="stats_page_usage_daily">일일 사용량</string>
   <string name="stats_page_usage_monthly">월간 사용량</string>
   <string name="stats_page_usage_period_total">이 기간 총계</string>

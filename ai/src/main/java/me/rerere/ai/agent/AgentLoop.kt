@@ -9,6 +9,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.sum
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.ToolApprovalState
 import me.rerere.ai.ui.UIMessage
@@ -113,11 +114,20 @@ internal class AgentLoop(
                 val handler = StreamChunkHandler(params.model)
                 var attempt = stepStart
                 var firstChunk: TimeMark? = null
+                // 首 token 延迟按「本次尝试发出请求 → 第一个非 usage chunk」计算，重试各自重算
+                val attemptStart = TimeSource.Monotonic.markNow()
+                var attemptTtft: Long? = null
                 request.provider.streamText(request.providerSetting, messages, params).collect { chunk ->
                     try {
+                        if (attemptTtft == null && chunk !is StreamChunk.Usage) {
+                            attemptTtft = attemptStart.elapsedNow().inWholeMilliseconds
+                        }
                         val mark = firstChunk ?: TimeSource.Monotonic.markNow().also { firstChunk = it }
                         attempt = handler.handle(listOf(attempt), chunk).single()
-                        preview(attempt.withStepStats(base, mark.elapsedNow()), newPartsFrom = base.parts.size)
+                        preview(
+                            attempt.withStepStats(base, mark.elapsedNow(), attemptTtft),
+                            newPartsFrom = base.parts.size,
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Throwable) {
@@ -125,7 +135,7 @@ internal class AgentLoop(
                         throw StreamChunkHandlingException(e)
                     }
                 }
-                attempt.withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO)
+                attempt.withStepStats(base, firstChunk?.elapsedNow() ?: Duration.ZERO, attemptTtft)
             }
         } catch (e: StreamChunkHandlingException) {
             throw e.cause
@@ -225,7 +235,11 @@ private fun errorOutput(error: String): List<UIMessagePart> =
     listOf(UIMessagePart.Text(buildJsonObject { put("error", error) }.toString()))
 
 // 把本步的 usage 和生成耗时累加到之前步骤的统计上；接收者只带本步的 usage
-private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UIMessage = copy(
+private fun UIMessage.withStepStats(
+    stepBase: UIMessage,
+    stepTime: Duration,
+    ttftMs: Long? = null,
+): UIMessage = copy(
     usage = stepBase.usage.sum(usage),
     generationTimeMs = (stepBase.generationTimeMs ?: 0L) + stepTime.inWholeMilliseconds,
     // 上下文占用只看最后一次请求，usage 是多步累计值；本步没返回 usage 时沿用之前步骤的
@@ -233,6 +247,8 @@ private fun UIMessage.withStepStats(stepBase: UIMessage, stepTime: Duration): UI
     stepCount = (stepBase.stepCount ?: 0) + 1,
     // 逐步明细：本步没回报 usage 也占一格（null），步序和 stepCount 对得上
     stepUsages = stepBase.stepUsages + listOf(usage),
+    // 一轮多步只保留第一步的首字延迟
+    ttftMs = if ((stepBase.stepCount ?: 0) == 0) ttftMs ?: stepBase.ttftMs else stepBase.ttftMs,
 )
 
 private fun now() = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())

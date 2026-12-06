@@ -2002,6 +2002,17 @@
   <string name="tavern_section_compat">兼容与运行</string>
   <string name="tavern_section_automation">自动化</string>
   <string name="setting_page_huadeng">华灯设置</string>
+  <string name="setting_page_cost">成本预估</string>
+  <string name="setting_page_cost_desc">按 token 单价估算消息成本</string>
+  <string name="setting_cost_title">单价</string>
+  <string name="setting_cost_unit">元 / 百万 token</string>
+  <string name="setting_cost_cache_price">缓存价格</string>
+  <string name="setting_cost_input_price">输入价格</string>
+  <string name="setting_cost_output_price">输出价格</string>
+  <string name="setting_cost_hint">三项都填 0 表示不显示成本。修改即时生效，消息统计会按当前价格重新计算；缓存 token 按缓存价格、未命中输入按输入价格、输出按输出价格。</string>
+  <string name="chat_message_usage_cost">成本 %1$s</string>
+  <string name="chat_message_usage_cost_label">本轮成本</string>
+  <string name="chat_message_usage_total_cost_label">总成本</string>
   <string name="setting_page_huadeng_desc">决策模型、BOT、AI 浏览器</string>
   <string name="setting_page_huadeng_title">兼容与辅助</string>
   <string name="setting_page_huadeng_title_desc">连接修复、空响应兜底、内容裁剪、上下文压缩、酒馆模式等全局开关</string>
@@ -3291,6 +3302,8 @@
   <string name="chat_message_usage_context_short">%1$s 上下文</string>
   <string name="chat_message_usage_cached_short">（已缓存 %1$s）</string>
   <string name="chat_message_usage_cache_hit">命中率 %1$d%%</string>
+  <string name="chat_message_usage_ttft">首字 %1$s</string>
+  <string name="chat_message_usage_ttft_label">首字</string>
   <string name="chat_message_usage_context">上下文</string>
   <string name="chat_message_usage_step_count">步数</string>
   <string name="chat_message_usage_input">输入</string>
@@ -3307,6 +3320,7 @@
   <string name="stats_page_range_90d">90 天</string>
   <string name="stats_page_range_all">全部</string>
   <string name="stats_page_cache_hit_rate">缓存命中率</string>
+  <string name="stats_page_average_ttft">平均首字</string>
   <string name="stats_page_usage_daily">每日用量</string>
   <string name="stats_page_usage_monthly">每月用量</string>
   <string name="stats_page_usage_period_total">本期总计</string>

@@ -19,7 +19,8 @@ fun createDatabaseQueryTool(database: AppDatabase): Tool = Tool(
         "- export: Export table data as JSON or CSV\n" +
         "- peek: Show the first rows of a table\n" +
         "- usage: Per-step token usage of assistant messages (message_id, step, prompt/completion/cached tokens)\n\n" +
-        "Global per-request usage lives in the usage_record table; per-message steps are in " +
+        "Global per-request usage lives in the usage_record table (ttft_ms stores the first-token " +
+        "latency in ms for streaming requests; NULL when unknown); per-message steps are in " +
         "message_node.messages[].stepUsages, which the usage action flattens into rows.\n\n" +
         "When NOT to use:\n" +
         "- Modifying data (SELECT/PRAGMA only — no INSERT/UPDATE/DELETE)\n\n" +

@@ -45,15 +45,19 @@ import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.UIMessage
 import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Clock02
 import me.rerere.hugeicons.stroke.Database02
 import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Layers01
+import me.rerere.hugeicons.stroke.MoneyBag02
 import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.model.estimatedCost
+import me.rerere.rikkahub.data.model.formatCost
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.toFixed
@@ -63,8 +67,9 @@ import java.time.Duration
 /**
  * 显示消息的技术统计信息（如 token 使用量），点击查看详情
  *
- * 多轮工具调用时 usage 是各步累计值，行内显示累计的输入 / 输出、总缓存命中率，
- * 以及截至本条消息的上下文占用（最后一次请求的 prompt + completion）；精确数字放在详情里。
+ * 多轮工具调用时 usage 是各步累计值，行内显示累计的输入 / 输出、总缓存命中率、
+ * 截至本条消息的上下文占用（最后一次请求的 prompt + completion）以及首步首字延迟；
+ * 精确数字放在详情里。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,12 +77,15 @@ fun ChatMessageNerdLine(
     message: UIMessage,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
+    /** 会话累计到本条消息为止的总成本（元）；未配置单价或拿不到会话时为空 */
+    conversationCost: Double? = null,
 ) {
     val settings = LocalSettings.current
     val usage = message.usage
     if (!settings.displaySetting.showTokenUsage || usage == null) return
 
     val stats = remember(message) { message.nerdStats(usage) }
+    val messageCost = if (settings.costSetting.isConfigured) usage.estimatedCost(settings.costSetting) else null
     // 消息里的模型快照不带上下文窗口，只能从设置里按 ID 找；模型被删了就不显示窗口大小
     val contextLength = remember(settings.providers, message.modelId) {
         settings.findModelById(message.modelId)?.contextLength?.takeIf { it > 0 }
@@ -91,7 +99,7 @@ fun ChatMessageNerdLine(
             RichTooltip(
                 title = { Text(stringResource(R.string.chat_message_usage_title)) },
             ) {
-                UsageDetails(stats, contextLength)
+                UsageDetails(stats, contextLength, messageCost, conversationCost)
             }
         },
         state = tooltipState,
@@ -123,6 +131,13 @@ fun ChatMessageNerdLine(
                         icon = { StatsIcon(HugeIcons.Download04, stringResource(R.string.chat_message_usage_output)) },
                         content = { Text(text = "${stats.total.completionTokens.formatNumber()} tokens") }
                     )
+                    // 单轮消息成本：按设置里的 token 单价估算
+                    if (messageCost != null) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.MoneyBag02, stringResource(R.string.chat_message_usage_cost_label)) },
+                            content = { Text(text = stringResource(R.string.chat_message_usage_cost, formatCost(messageCost))) }
+                        )
+                    }
                     // 累计缓存量与命中率（累计命中 / 累计输入），只有服务商回报过缓存用量时才显示
                     val cacheHitRate = stats.cacheHitRate
                     if (cacheHitRate != null) {
@@ -149,6 +164,21 @@ fun ChatMessageNerdLine(
                             }
                         }
                     )
+                    // 首字延迟：一轮多步只取第一步的数值
+                    val ttftMs = stats.ttftMs
+                    if (ttftMs != null) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.Clock01, stringResource(R.string.chat_message_usage_ttft_label)) },
+                            content = {
+                                Text(
+                                    text = stringResource(
+                                        R.string.chat_message_usage_ttft,
+                                        "${(ttftMs / 1000f).toFixed(1)}s",
+                                    )
+                                )
+                            }
+                        )
+                    }
                     if (stats.tps != null) {
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Zap, stringResource(R.string.chat_message_usage_speed)) },
@@ -168,7 +198,12 @@ fun ChatMessageNerdLine(
 }
 
 @Composable
-private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
+private fun UsageDetails(
+    stats: NerdStats,
+    contextLength: Int?,
+    messageCost: Double?,
+    conversationCost: Double?,
+) {
     Column(
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.padding(vertical = 4.dp),
@@ -192,6 +227,15 @@ private fun UsageDetails(stats: NerdStats, contextLength: Int?) {
             UsageDetailRow(stringResource(R.string.stats_page_cache_hit_rate), "$cacheHitRate%")
         }
         UsageDetailRow(stringResource(R.string.chat_message_usage_total_output), total.completionTokens.exact())
+        if (messageCost != null) {
+            UsageDetailRow(stringResource(R.string.chat_message_usage_cost_label), formatCost(messageCost))
+        }
+        if (conversationCost != null) {
+            UsageDetailRow(stringResource(R.string.chat_message_usage_total_cost_label), formatCost(conversationCost))
+        }
+        stats.ttftMs?.let {
+            UsageDetailRow(stringResource(R.string.chat_message_usage_ttft_label), "${(it / 1000f).toFixed(1)}s")
+        }
         if (stats.tps != null) UsageDetailRow(stringResource(R.string.chat_message_usage_speed), "${stats.tps.toFixed(1)} tok/s")
         if (stats.durationMillis != null) UsageDetailRow(stringResource(R.string.chat_message_usage_duration), "${(stats.durationMillis / 1000f).toFixed(1)}s")
     }
@@ -344,6 +388,8 @@ private data class NerdStats(
     val contextTokens: Int,
     /** 累计缓存命中率（百分比，0~100）；服务商没回报缓存时为 null */
     val cacheHitRate: Int?,
+    /** 首步首 token 延迟（毫秒）；非流式或旧消息为空 */
+    val ttftMs: Long?,
     val durationMillis: Long?,
     val tps: Float?,
 )
@@ -369,6 +415,7 @@ private fun UIMessage.nerdStats(usage: TokenUsage): NerdStats {
         steps = stepCount ?: 1,
         contextTokens = last.promptTokens + last.completionTokens,
         cacheHitRate = cacheHitRate,
+        ttftMs = this.ttftMs,
         durationMillis = durationMillis,
         tps = durationMillis?.let { usage.completionTokens.toFloat() / it * 1000 },
     )

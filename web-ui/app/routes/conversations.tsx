@@ -25,6 +25,7 @@ import { toConversationSummaryUpdate, useConversationList } from "~/hooks/use-co
 import { useCurrentAssistant } from "~/hooks/use-current-assistant";
 import { useFolders } from "~/hooks/use-folders";
 import { useCurrentModel } from "~/hooks/use-current-model";
+import { estimatedCost, isCostConfigured } from "~/lib/cost";
 import { getAssistantDisplayName, getModelDisplayName } from "~/lib/display";
 import { convertConversationToMarkdown, downloadMarkdown } from "~/lib/export-markdown";
 import { cn } from "~/lib/utils";
@@ -599,6 +600,19 @@ const ConversationTimeline = React.memo(
 
       return map;
     }, [settings]);
+    // 会话累计成本：从第一条消息加到每个节点，行内只显示单轮，详情显示累计总额
+    const cumulativeCostById = React.useMemo(() => {
+      const map = new Map<string, number>();
+      if (!isCostConfigured(settings?.costSetting)) return map;
+      let running = 0;
+      for (const { message } of selectedNodeMessages) {
+        if (message.usage) {
+          running += estimatedCost(message.usage, settings?.costSetting);
+        }
+        map.set(message.id, running);
+      }
+      return map;
+    }, [selectedNodeMessages, settings?.costSetting]);
 
     return (
       <Conversation className="flex-1 min-h-0">
@@ -656,6 +670,7 @@ const ConversationTimeline = React.memo(
                     onRegenerate={onRegenerate}
                     onSelectBranch={onSelectBranch}
                     onToolApproval={onToolApproval}
+                    conversationCost={cumulativeCostById.get(message.id) ?? null}
                   />
                 </div>
               );

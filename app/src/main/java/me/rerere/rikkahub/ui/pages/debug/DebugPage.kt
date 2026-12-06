@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -473,8 +474,8 @@ private fun Color.toHexString(): String {
  * 请求快照页（调试用，最小可用形态）：
  * 列出私有目录里保留的请求快照，提供「对比最近两份」与「全部删除」。
  *
- * 快照由 [RequestSnapshotStore] 在每次请求发出前写入，同一会话只保留最近两份，
- * 因此这里直接对比最新的两份即可复现「同一会话前后两次请求」的场景。
+ * 快照由 [RequestSnapshotStore] 在每次请求发出前写入；开关打开期间全量保留，
+ * 这里直接对比最新的两份即可复现「同一会话前后两次请求」的场景。
  */
 @Composable
 private fun SnapshotPage() {
@@ -484,6 +485,8 @@ private fun SnapshotPage() {
     // 待导出的文件：先点按钮选文件，再在系统文件选择器里确定保存位置
     var enabled by remember { mutableStateOf(RequestSnapshotStore.isEnabled(context)) }
     var pendingExport by remember { mutableStateOf<File?>(null) }
+    // 多选删除：保存选中的文件名
+    var selected by remember { mutableStateOf<Set<String>>(emptySet()) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -527,7 +530,7 @@ private fun SnapshotPage() {
             )
         }
         Text(
-            "开启后每次请求发出前落盘一份，同一会话只保留最近两份。先正常聊一轮、再触发一次主动消息，然后点「对比最近两份」。",
+            "开启后每次请求发出前都会落盘，直到关闭开关或点「全部删除」。文件会持续累积，注意清理。先正常聊一轮、再触发一次主动消息，然后点「对比最近两份」。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -542,12 +545,24 @@ private fun SnapshotPage() {
             Button(onClick = { files = RequestSnapshotStore.files(context) }) {
                 Text("刷新")
             }
+            Button(
+                enabled = selected.isNotEmpty(),
+                onClick = {
+                    RequestSnapshotStore.delete(context, selected)
+                    selected = emptySet()
+                    files = RequestSnapshotStore.files(context)
+                    report = null
+                },
+            ) {
+                Text("删除所选 (" + selected.size + ")")
+            }
             Button(onClick = {
                 RequestSnapshotStore.clear(context)
+                selected = emptySet()
                 files = RequestSnapshotStore.files(context)
                 report = null
             }) {
-                Text("全部删除")
+                Text("全清")
             }
         }
 
@@ -559,6 +574,12 @@ private fun SnapshotPage() {
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Checkbox(
+                    checked = file.name in selected,
+                    onCheckedChange = { checked ->
+                        selected = if (checked) selected + file.name else selected - file.name
+                    },
+                )
                 Text(
                     file.name,
                     style = MaterialTheme.typography.bodySmall,

@@ -11,17 +11,22 @@ import {
   ChevronUp,
   Clock3,
   Copy,
+  Database,
   Ellipsis,
+  Layers,
   FileDown,
   GitFork,
   Package,
   Pencil,
+  Coins,
   RefreshCw,
   Repeat,
+  Timer,
   Trash2,
   Zap,
 } from "lucide-react";
 
+import { estimatedCost, formatCost, isCostConfigured } from "~/lib/cost";
 import { useSettingsStore } from "~/stores";
 import type {
   AssistantProfile,
@@ -42,6 +47,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { ChatMessageAnnotationsRow } from "./chat-message-annotations";
 import { ChatMessageAvatarRow } from "./chat-message-avatar-row";
 import { MessageParts } from "./message-part";
@@ -59,6 +65,8 @@ interface ChatMessageProps {
   onDelete?: (messageId: string) => void | Promise<void>;
   onFork?: (messageId: string) => void | Promise<void>;
   onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
+  /** 会话累计到本条消息为止的总成本（元） */
+  conversationCost?: number | null;
 }
 
 function hasRenderablePart(part: UIMessagePart): boolean {
@@ -130,73 +138,112 @@ function getDurationMs(createdAt: string, finishedAt?: string | null): number | 
   return end - start;
 }
 
-// 多轮工具调用时 usage 是各步累计值：输入只显示最后一次请求的（即上下文占用），
-// 累计输入放在悬停提示里；输出和速度仍按累计值算
-function getNerdStats(message: MessageDto, usage: TokenUsage, t: TFunction) {
+interface NerdStats {
+  steps: number;
+  totalUsage: TokenUsage;
+  lastUsage: TokenUsage;
+  contextTokens: number;
+  contextPercent: number | null;
+  cacheHitRate: number | null;
+  ttftMs: number | null;
+  durationMs: number | null;
+  tps: number | null;
+}
+
+// 多轮工具调用时 usage 是各步累计值：行内展示累计输入/输出与总命中率，
+// 上下文占用按最后一次请求的 prompt + completion 计算
+function getNerdStats(
+  message: MessageDto,
+  usage: TokenUsage,
+  contextLength?: number | null,
+): NerdStats {
   const { createdAt, finishedAt, generationTimeMs } = message;
   // 没有 lastUsage 的旧消息退回用累计值
   const lastUsage = message.lastUsage ?? usage;
   const steps = message.stepCount ?? 1;
-  const stats: Array<{ key: string; icon: React.ReactNode; label: string; title?: string }> = [];
-
-  if (steps > 1) {
-    stats.push({
-      key: "steps",
-      icon: <Repeat className="size-3" />,
-      label: t("chat_message.step_count", { count: steps }),
-    });
-  }
-
-  stats.push({
-    key: "prompt",
-    icon: <ArrowUp className="size-3" />,
-    label:
-      lastUsage.cachedTokens > 0
-        ? t("chat_message.prompt_tokens_with_cache", {
-            promptTokens: formatNumber(lastUsage.promptTokens),
-            cachedTokens: formatNumber(lastUsage.cachedTokens),
-          })
-        : t("chat_message.prompt_tokens", {
-            promptTokens: formatNumber(lastUsage.promptTokens),
-          }),
-    title:
-      steps > 1
-        ? t("chat_message.total_prompt_tokens", { value: formatNumber(usage.promptTokens) })
-        : undefined,
-  });
-
-  stats.push({
-    key: "completion",
-    icon: <ArrowDown className="size-3" />,
-    label: t("chat_message.completion_tokens", {
-      completionTokens: formatNumber(usage.completionTokens),
-    }),
-  });
-
+  const contextTokens = lastUsage.promptTokens + lastUsage.completionTokens;
+  const contextPercent =
+    contextLength && contextLength > 0
+      ? Math.round((contextTokens / contextLength) * 100)
+      : null;
+  const cacheHitRate =
+    usage.cachedTokens > 0 && usage.promptTokens > 0
+      ? Math.round((usage.cachedTokens / usage.promptTokens) * 100)
+      : null;
   // 旧消息没有记录生成耗时，退回用创建到完成的总时长估算
   const durationMs = generationTimeMs ?? getDurationMs(createdAt, finishedAt);
-  if (durationMs && usage.completionTokens > 0) {
-    const durationSeconds = durationMs / 1000;
-    const tps = usage.completionTokens / durationSeconds;
+  const tps =
+    durationMs && durationMs > 0 && usage.completionTokens > 0
+      ? usage.completionTokens / (durationMs / 1000)
+      : null;
 
-    stats.push({
-      key: "speed",
-      icon: <Zap className="size-3" />,
-      label: t("chat_message.tokens_per_second", {
-        value: tps.toFixed(1),
-      }),
-    });
+  return {
+    steps,
+    totalUsage: usage,
+    lastUsage,
+    contextTokens,
+    contextPercent,
+    cacheHitRate,
+    ttftMs: message.ttftMs ?? null,
+    durationMs: durationMs && durationMs > 0 ? durationMs : null,
+    tps,
+  };
+}
 
-    stats.push({
-      key: "duration",
-      icon: <Clock3 className="size-3" />,
-      label: t("chat_message.duration_seconds", {
-        value: durationSeconds.toFixed(1),
-      }),
-    });
-  }
+/** 上下文占用条：缓存 / 未命中输入 / 输出，剩余是窗口空余 */
+function UsageContextBar({
+  stats,
+  contextLength,
+}: {
+  stats: NerdStats;
+  contextLength?: number | null;
+}) {
+  const { t } = useTranslation("message");
+  const total = stats.lastUsage.promptTokens;
+  const cached = stats.lastUsage.cachedTokens;
+  const input = Math.max(total - cached, 0);
+  const output = stats.lastUsage.completionTokens;
+  const capacity = Math.max(contextLength ?? 0, stats.contextTokens, 1);
+  const free = Math.max(capacity - stats.contextTokens, 0);
+  const segments = [
+    { key: "cached", label: t("chat_message.cached"), tokens: cached, className: "bg-primary" },
+    { key: "input", label: t("chat_message.input"), tokens: input, className: "bg-primary/45" },
+    { key: "output", label: t("chat_message.output"), tokens: output, className: "bg-chart-3" },
+    { key: "free", label: "", tokens: free, className: "bg-muted" },
+  ].filter((segment) => segment.tokens > 0);
 
-  return stats;
+  return (
+    <div className="space-y-1.5">
+      <div className="flex h-2 w-full gap-[2px] overflow-hidden rounded-full">
+        {segments.map((segment) => (
+          <span
+            className={cn("block h-full rounded-full", segment.className)}
+            key={segment.key}
+            style={{ width: `${Math.max((segment.tokens / capacity) * 100, 0.5)}%` }}
+          />
+        ))}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        {segments
+          .filter((segment) => segment.label)
+          .map((segment) => (
+            <span className="inline-flex items-center gap-1" key={segment.key}>
+              <span className={cn("size-1.5 rounded-full", segment.className)} />
+              {segment.label} {formatNumber(segment.tokens)}
+            </span>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function UsageDetailRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-6">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="tabular-nums">{value}</span>
+    </div>
+  );
 }
 
 function parseToolOutputJson(text: string): unknown {
@@ -498,34 +545,211 @@ const ChatMessageActionsRow = React.memo(({
 const ChatMessageNerdLineRow = React.memo(({
   message,
   alignRight,
+  contextLength,
+  conversationCost,
 }: {
   message: MessageDto;
   alignRight: boolean;
+  contextLength?: number | null;
+  /** 会话累计到本条消息为止的总成本（元） */
+  conversationCost?: number | null;
 }) => {
   const { t } = useTranslation("message");
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
+  const costSetting = useSettingsStore((state) => state.settings?.costSetting);
 
   if (!displaySetting?.showTokenUsage || !message.usage) {
     return null;
   }
 
-  const stats = getNerdStats(message, message.usage, t);
-  if (stats.length === 0) return null;
+  const stats = getNerdStats(message, message.usage, contextLength);
+  // 单轮成本：按当前单价估算；未配置单价时不显示
+  const messageCost = isCostConfigured(costSetting)
+    ? estimatedCost(stats.totalUsage, costSetting)
+    : null;
+  const chips: Array<{ key: string; icon: React.ReactNode; label: string }> = [];
+
+  if (stats.steps > 1) {
+    chips.push({
+      key: "steps",
+      icon: <Repeat className="size-3" />,
+      label: t("chat_message.step_count", { count: stats.steps }),
+    });
+  }
+
+  // 输入/输出都用累计值，与手机端一致
+  chips.push({
+    key: "prompt",
+    icon: <ArrowUp className="size-3" />,
+    label: t("chat_message.prompt_tokens", {
+      promptTokens: formatNumber(stats.totalUsage.promptTokens),
+    }),
+  });
+  chips.push({
+    key: "completion",
+    icon: <ArrowDown className="size-3" />,
+    label: t("chat_message.completion_tokens", {
+      completionTokens: formatNumber(stats.totalUsage.completionTokens),
+    }),
+  });
+
+  if (messageCost !== null) {
+    chips.push({
+      key: "cost",
+      icon: <Coins className="size-3" />,
+      label: t("chat_message.cost_with_value", { value: formatCost(messageCost) }),
+    });
+  }
+
+  if (stats.cacheHitRate !== null) {
+    chips.push({
+      key: "cache",
+      icon: <Database className="size-3" />,
+      label: t("chat_message.cache_with_rate", {
+        cached: formatNumber(stats.totalUsage.cachedTokens),
+        rate: stats.cacheHitRate,
+      }),
+    });
+  }
+
+  chips.push({
+    key: "context",
+    icon: <Layers className="size-3" />,
+    label:
+      stats.contextPercent !== null
+        ? t("chat_message.context_with_percent", {
+            tokens: formatNumber(stats.contextTokens),
+            percent: stats.contextPercent,
+          })
+        : t("chat_message.context_with_tokens", {
+            tokens: formatNumber(stats.contextTokens),
+          }),
+  });
+
+  if (stats.ttftMs !== null) {
+    chips.push({
+      key: "ttft",
+      icon: <Timer className="size-3" />,
+      label: t("chat_message.ttft_seconds", { value: (stats.ttftMs / 1000).toFixed(1) }),
+    });
+  }
+
+  if (stats.tps !== null) {
+    chips.push({
+      key: "speed",
+      icon: <Zap className="size-3" />,
+      label: t("chat_message.tokens_per_second", { value: stats.tps.toFixed(1) }),
+    });
+  }
+
+  if (stats.durationMs !== null) {
+    chips.push({
+      key: "duration",
+      icon: <Clock3 className="size-3" />,
+      label: t("chat_message.duration_seconds", {
+        value: (stats.durationMs / 1000).toFixed(1),
+      }),
+    });
+  }
+
+  const contextWindow =
+    contextLength && contextLength > 0
+      ? t("chat_message.context_window", {
+          used: formatNumber(stats.contextTokens),
+          total: formatNumber(contextLength),
+          percent: stats.contextPercent ?? 0,
+        })
+      : formatNumber(stats.contextTokens);
 
   return (
-    <div
-      className={cn(
-        "flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground/50",
-        alignRight ? "justify-end" : "justify-start",
-      )}
-    >
-      {stats.map((item) => (
-        <div key={item.key} className="inline-flex items-center gap-1" title={item.title}>
-          {item.icon}
-          <span>{item.label}</span>
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          className={cn(
+            "flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-left text-[11px] text-muted-foreground/50 transition-colors hover:text-muted-foreground",
+            alignRight ? "justify-end" : "justify-start",
+          )}
+          type="button"
+        >
+          {chips.map((item) => (
+            <span className="inline-flex items-center gap-1" key={item.key}>
+              {item.icon}
+              <span>{item.label}</span>
+            </span>
+          ))}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align={alignRight ? "end" : "start"} className="w-72 p-3 text-xs" side="top">
+        <div className="space-y-2">
+          <div className="text-sm font-medium">{t("chat_message.usage_title")}</div>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="text-muted-foreground">{t("chat_message.context")}</span>
+            <span className="tabular-nums">{contextWindow}</span>
+          </div>
+          <UsageContextBar contextLength={contextLength} stats={stats} />
+          <div className="space-y-1.5 pt-1">
+            <UsageDetailRow
+              label={t("chat_message.step_count_label")}
+              value={String(stats.steps)}
+            />
+            <UsageDetailRow
+              label={t("chat_message.total_input")}
+              value={formatNumber(stats.totalUsage.promptTokens)}
+            />
+            {stats.totalUsage.cachedTokens > 0 ? (
+              <UsageDetailRow
+                label={t("chat_message.total_cached")}
+                value={formatNumber(stats.totalUsage.cachedTokens)}
+              />
+            ) : null}
+            {stats.cacheHitRate !== null ? (
+              <UsageDetailRow
+                label={t("chat_message.cache_hit_rate")}
+                value={String(stats.cacheHitRate) + "%"}
+              />
+            ) : null}
+            <UsageDetailRow
+              label={t("chat_message.total_output")}
+              value={formatNumber(stats.totalUsage.completionTokens)}
+            />
+            {messageCost !== null ? (
+              <UsageDetailRow
+                label={t("chat_message.cost_label")}
+                value={formatCost(messageCost)}
+              />
+            ) : null}
+            {conversationCost != null ? (
+              <UsageDetailRow
+                label={t("chat_message.total_cost_label")}
+                value={formatCost(conversationCost)}
+              />
+            ) : null}
+            {stats.ttftMs !== null ? (
+              <UsageDetailRow
+                label={t("chat_message.ttft")}
+                value={t("chat_message.duration_seconds", {
+                  value: (stats.ttftMs / 1000).toFixed(1),
+                })}
+              />
+            ) : null}
+            {stats.tps !== null ? (
+              <UsageDetailRow
+                label={t("chat_message.speed_label")}
+                value={t("chat_message.tokens_per_second", { value: stats.tps.toFixed(1) })}
+              />
+            ) : null}
+            {stats.durationMs !== null ? (
+              <UsageDetailRow
+                label={t("chat_message.duration_label")}
+                value={t("chat_message.duration_seconds", {
+                  value: (stats.durationMs / 1000).toFixed(1),
+                })}
+              />
+            ) : null}
+          </div>
         </div>
-      ))}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 });
 
@@ -629,6 +853,7 @@ export const ChatMessage = React.memo(({
   onDelete,
   onFork,
   onToolApproval,
+  conversationCost,
 }: ChatMessageProps) => {
   const isUser = message.role === "USER";
   const hasMessageContent = message.parts.some(hasRenderablePart);
@@ -699,7 +924,12 @@ export const ChatMessage = React.memo(({
 
       <ChatMessageAnnotationsRow annotations={message.annotations} alignRight={isUser} />
 
-      <ChatMessageNerdLineRow message={message} alignRight={isUser} />
+      <ChatMessageNerdLineRow
+        alignRight={isUser}
+        contextLength={model?.contextLength}
+        message={message}
+        conversationCost={conversationCost}
+      />
     </div>
   );
 });

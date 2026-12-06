@@ -37,6 +37,7 @@ import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
+import me.rerere.ai.ui.StreamChunk
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.ToolApprovalState
@@ -1134,6 +1135,8 @@ class GenerationLoop(
                     var attemptMessages = streamBaseMessages
                     val stepMark = TimeSource.Monotonic.markNow()
                     var firstChunkMark: TimeMark? = null
+                    // 首 token 延迟：本次尝试发出请求到第一个非 usage chunk
+                    var stepTtftMs: Long? = null
                     // 防空回复：重试时对请求副本的末条用户消息做微扰（历史消息不动）
                     val requestMessages =
                         if (emptyRetryCount > 0) escapedMessages.perturbForEmptyRetry(emptyRetryCount)
@@ -1162,7 +1165,12 @@ class GenerationLoop(
                                     processingStatus.value = null
                                 }
                                 attemptMessages = streamChunkHandler.handle(attemptMessages, chunk)
-                                if (firstChunkMark == null) firstChunkMark = TimeSource.Monotonic.markNow()
+                                if (firstChunkMark == null) {
+                                    firstChunkMark = TimeSource.Monotonic.markNow()
+                                    if (chunk !is StreamChunk.Usage) {
+                                        stepTtftMs = stepMark.elapsedNow().inWholeMilliseconds
+                                    }
+                                }
                                 onUpdateMessages(attemptMessages)
                             } catch (error: CancellationException) {
                                 throw error
@@ -1173,7 +1181,7 @@ class GenerationLoop(
                         }
                         val stepTime = (firstChunkMark ?: stepMark).elapsedNow()
                         messages = attemptMessages.let {
-                            it.dropLast(1) + it.last().withStepStats(stepBase, stepTime)
+                            it.dropLast(1) + it.last().withStepStats(stepBase, stepTime, stepTtftMs)
                         }
                         // 中转站兼容：流结束后评估整条回复，正文为空而推理有实质内容时
                         // 把推理提升为正文（中转站把回复塞进 reasoning_content 的病态情形）
@@ -1743,13 +1751,19 @@ private fun String.isTavernBaseTool(): Boolean =
         this == "calculator"
 
 // 多步工具调用共用一条助手消息：把本步的用量和耗时累加到之前步骤的统计上
-private fun UIMessage.withStepStats(stepBase: UIMessage?, stepTime: Duration): UIMessage = copy(
+private fun UIMessage.withStepStats(
+    stepBase: UIMessage?,
+    stepTime: Duration,
+    ttftMs: Long? = null,
+): UIMessage = copy(
     usage = stepBase?.usage.sum(usage),
     lastUsage = usage ?: stepBase?.lastUsage,
     generationTimeMs = (stepBase?.generationTimeMs ?: 0L) + stepTime.inWholeMilliseconds,
     stepCount = (stepBase?.stepCount ?: 0) + 1,
     // 逐步明细：本步没回报 usage 也占一格（null），步序和 stepCount 对得上
     stepUsages = stepBase?.stepUsages.orEmpty() + listOf(usage),
+    // 一轮多步只保留第一步的首字延迟
+    ttftMs = if ((stepBase?.stepCount ?: 0) == 0) ttftMs ?: stepBase?.ttftMs else stepBase?.ttftMs,
 )
 
 /**

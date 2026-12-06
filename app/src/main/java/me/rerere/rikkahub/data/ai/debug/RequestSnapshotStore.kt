@@ -27,20 +27,13 @@ import kotlin.math.min
  * 命中 token 却差很多时，只有看到原文才能判断分叉点落在哪条消息、哪个工具、系统提示词的哪一段。
  *
  * 存储：私有目录 `files/debug/requests/`，文件名 `yyyyMMdd-HHmmss-<generationType>-<会话短id>.json`。
- * 保留策略：同一会话只留最近 [MAX_PER_CONVERSATION] 份，全局最多 [MAX_FILES] 份，
- * 裁剪只看文件名（不做解析），因此记录请求本身没有额外解析开销。
+ * 保留策略：开关打开期间每条请求都落盘，直到手动关闭或「全部删除」；不做份数裁剪。
  * 单份超过 [MAX_BYTES] 时从 messages 尾部截断并置 `truncated=true`。
  */
 object RequestSnapshotStore {
 
     /** 快照子目录（相对应用私有 files 目录） */
     private const val DIR_NAME = "debug/requests"
-
-    /** 同一会话保留的份数：最小可用形态只需要「上一次」与「这一次」 */
-    private const val MAX_PER_CONVERSATION = 2
-
-    /** 全局保留份数，避免会话很多时无限增长 */
-    private const val MAX_FILES = 12
 
     /** 单份快照上限，超出则截断 messages 尾部 */
     private const val MAX_BYTES = 5 * 1024 * 1024
@@ -106,7 +99,7 @@ object RequestSnapshotStore {
     /**
      * 记录一份请求快照。
      *
-     * @param conversationId 会话 id，用于按会话保留最近两份
+     * @param conversationId 会话 id，用于文件名分组与「对比最近两份」
      * @param generationType 生成类型（NORMAL / PROACTIVE / REGENERATE 等）
      * @param modelId 模型 id 字符串（便于人工辨认）
      * @param baseUrl 供应商 baseUrl
@@ -172,7 +165,12 @@ object RequestSnapshotStore {
 
         val name = "${stamp(now)}-${generationType}-${shortId(conversationId)}.json"
         runCatching { File(dir(context), name).writeText(document.toString(), Charsets.UTF_8) }
-        prune(context)
+    }
+
+    /** 删除指定的快照文件（按文件名），用于多选删除 */
+    fun delete(context: Context, names: Collection<String>) {
+        if (names.isEmpty()) return
+        files(context).filter { it.name in names }.forEach { runCatching { it.delete() } }
     }
 
     /** 删除全部快照 */
@@ -468,20 +466,4 @@ object RequestSnapshotStore {
     private fun conversationKey(fileName: String): String =
         fileName.removeSuffix(".json").substringAfterLast('-')
 
-    /**
-     * 保留策略：同会话最多 [MAX_PER_CONVERSATION] 份，全局最多 [MAX_FILES] 份。
-     * 只依据文件名排序，不解析内容。
-     */
-    private fun prune(context: Context) {
-        val all = files(context)
-        if (all.isEmpty()) return
-        val seen = HashMap<String, Int>()
-        for (file in all) {
-            val key = conversationKey(file.name)
-            val count = (seen[key] ?: 0) + 1
-            seen[key] = count
-            if (count > MAX_PER_CONVERSATION) runCatching { file.delete() }
-        }
-        files(context).drop(MAX_FILES).forEach { runCatching { it.delete() } }
-    }
 }

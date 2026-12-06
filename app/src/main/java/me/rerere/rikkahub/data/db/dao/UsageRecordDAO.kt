@@ -18,6 +18,13 @@ interface UsageRecordDAO {
     )
     suspend fun getTotals(since: Long = 0): UsageTotals
 
+    /** 聊天请求的平均首 token 延迟（毫秒）；没有测得样本时返回 null */
+    @Query(
+        "SELECT AVG(ttft_ms) FROM usage_record " +
+            "WHERE source = 'CHAT' AND ttft_ms IS NOT NULL AND created_at >= :since"
+    )
+    suspend fun getAverageChatTtftMs(since: Long = 0): Double?
+
     /** 按本地时间分桶汇总，[format] 是 strftime 格式，比如按天用 `%Y-%m-%d`、按月用 `%Y-%m` */
     @Query(
         "SELECT strftime(:format, created_at / 1000, 'unixepoch', 'localtime') AS bucket, " +
