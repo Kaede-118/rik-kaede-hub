@@ -110,7 +110,7 @@ fun Route.filesRoutes(
                 throw NotFoundException("File not found on disk")
             }
 
-            call.response.header("Content-Type", entity.mimeType)
+            call.response.header("Content-Type", withUtf8Charset(entity.mimeType))
             call.respondFile(file)
         }
 
@@ -169,10 +169,27 @@ fun Route.filesRoutes(
                 }
             }
 
-            call.response.header("Content-Type", contentType)
+            call.response.header("Content-Type", withUtf8Charset(contentType))
             call.respondFile(file)
         }
     }
+}
+
+/**
+ * 文本类响应补上 charset=utf-8。
+ *
+ * 只给 MIME 类型时浏览器会按本地默认编码解码，中文文本附件（text/plain 等）在
+ * Web 端预览就成了乱码；已经带 charset 的保持原样。
+ */
+private fun withUtf8Charset(mime: String): String {
+    val base = mime.substringBefore(';').trim().lowercase()
+    val isText = base.startsWith("text/") ||
+        base == "application/json" ||
+        base == "application/xml" ||
+        base == "application/javascript" ||
+        base == "image/svg+xml"
+    if (!isText || mime.contains("charset", ignoreCase = true)) return mime
+    return "$base; charset=utf-8"
 }
 
 // GET /api/assets/{...} - Get file from app assets
