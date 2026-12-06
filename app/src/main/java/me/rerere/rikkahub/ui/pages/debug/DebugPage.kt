@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -530,12 +531,15 @@ private fun SnapshotPage() {
             )
         }
         Text(
-            "开启后每次请求发出前都会落盘，直到关闭开关或点「全部删除」。文件会持续累积，注意清理。先正常聊一轮、再触发一次主动消息，然后点「对比最近两份」。",
+            "开启后每次请求发出前都会落盘，直到关闭开关或点「全清」。文件会持续累积，注意清理。先正常聊一轮、再触发一次主动消息，然后点「对比最近两份」。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(onClick = {
                 files = RequestSnapshotStore.files(context)
                 report = RequestSnapshotStore.diff(context)
