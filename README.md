@@ -10,13 +10,15 @@
 
 [**English**](README.md) | [**简体中文**](README_CN.md) | [Divergence map](DIVERGENCE.md) | [Divergence map (EN)](DIVERGENCE_EN.md)
 
-[![Website](https://img.shields.io/badge/Website-rikkahub.luoca.cn-8f4c00)](https://rikkahub.luoca.cn/) [![Docs](https://img.shields.io/badge/Docs-docs-8f4c00)](https://rikkahub.luoca.cn/docs/) [![Release](https://img.shields.io/github/v/release/MiaoWuNYA/rikkahub-sillytavern-android?label=release&color=brightgreen)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/releases)
+[![Website](https://img.shields.io/badge/Website-rikkahub.luoca.cn-8f4c00)](https://rikkahub.luoca.cn/) [![Docs](https://img.shields.io/badge/Docs-docs-8f4c00)](https://rikkahub.luoca.cn/docs/) [![Release](https://img.shields.io/github/v/release/Kaede-118/rikkahub-huadeng-kaede?label=release&color=brightgreen)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/releases)
-[![Stars](https://img.shields.io/github/stars/MiaoWuNYA/rikkahub-sillytavern-android?color=yellow)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/stargazers)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/releases)
+[![Stars](https://img.shields.io/github/stars/Kaede-118/rikkahub-huadeng-kaede?color=yellow)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/stargazers)
 
 </div>
 
+> **This is Kaede's personal, self-maintained fork. It does not track upstream updates** — features and bugs here are handled independently.
+>
 > **A deeply customized fork of [RikkaHub](https://github.com/rikkahub/rikkahub)** (merged with upstream v3.0.0, plus 2150+ commits of additions), natively implemented in Kotlin + Jetpack Compose.
 >
 > - **Just want a good AI chat app**: plug in any API and start talking — multi-provider, streaming, voice calls, plugin tools, memory, cache savings. No "tavern" concepts required.

@@ -11,13 +11,15 @@
 
 [**简体中文**](README_CN.md) | [**English**](README.md) | [差异手册](DIVERGENCE.md)
 
-[![官网](https://img.shields.io/badge/官网-rikkahub.luoca.cn-8f4c00)](https://rikkahub.luoca.cn/) [![文档](https://img.shields.io/badge/使用文档-docs-8f4c00)](https://rikkahub.luoca.cn/docs/) [![Release](https://img.shields.io/github/v/release/MiaoWuNYA/rikkahub-sillytavern-android?label=release&color=brightgreen)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/releases)
+[![官网](https://img.shields.io/badge/官网-rikkahub.luoca.cn-8f4c00)](https://rikkahub.luoca.cn/) [![文档](https://img.shields.io/badge/使用文档-docs-8f4c00)](https://rikkahub.luoca.cn/docs/) [![Release](https://img.shields.io/github/v/release/Kaede-118/rikkahub-huadeng-kaede?label=release&color=brightgreen)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/releases)
-[![Stars](https://img.shields.io/github/stars/MiaoWuNYA/rikkahub-sillytavern-android?color=yellow)](https://github.com/MiaoWuNYA/rikkahub-sillytavern-android/stargazers)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/releases)
+[![Stars](https://img.shields.io/github/stars/Kaede-118/rikkahub-huadeng-kaede?color=yellow)](https://github.com/Kaede-118/rikkahub-huadeng-kaede/stargazers)
 
 </div>
 
+> **本仓库是 Kaede 的个人自用 fork，不跟随上游更新**——这里的特性与问题都由我自行维护。
+>
 > **RikkaHub 的深度定制分支**（已合入上游 v3.0.0，另有 2000+ 提交的增量），Kotlin + Jetpack Compose 原生实现。
 >
 > - **只想找个好用的 AI 聊天 App**：接上任意 API 就能聊——多供应商、流式输出、语音通话、插件工具、记忆系统、缓存省钱，装上就用，酒馆功能默认不增加上下文，不浪费用量。
