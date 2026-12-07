@@ -1811,7 +1811,7 @@
   <string name="tavern_section_automation">自動化</string>
   <string name="setting_page_huadeng">華燈設定</string>
   <string name="setting_page_cost">成本預估</string>
-  <string name="setting_page_cost_desc">按 token 單價估算訊息成本</string>
+  <string name="setting_page_cost_desc">按 token 單價估算訊息成本與續快取記錄成本</string>
   <string name="setting_cost_title">單價</string>
   <string name="setting_cost_unit">元 / 百萬 token</string>
   <string name="setting_cost_cache_price">快取價格</string>

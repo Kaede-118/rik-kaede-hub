@@ -1238,7 +1238,7 @@
   <string name="proactive_section_interval">触发间隔</string>
   <string name="proactive_section_cache">会话缓存</string>
   <string name="proactive_keep_cache">续会话缓存</string>
-  <string name="proactive_keep_cache_desc">最近一次真实请求后每 1.5 小时用它续一次前缀缓存，最多续 24 小时；续缓存请求不写入聊天记录，但会持续产生输入 token 费用。</string>
+  <string name="proactive_keep_cache_desc">最近一次真实请求后每 1.5 小时用它续一次前缀缓存，最多续 24 小时；续缓存请求不写入聊天记录，但会持续产生输入 token 费用。关闭开关只停止续缓存，不会清空快照与最近记录。</string>
   <string name="proactive_keep_cache_test">手动续缓存测试</string>
   <string name="proactive_keep_cache_test_desc">立即用当前快照发一次续缓存请求，只显示本次 token 与命中率；不改 90 分钟计时和快照时间</string>
   <string name="proactive_keep_cache_test_run">测试</string>
@@ -1248,11 +1248,14 @@
   <string name="proactive_keep_cache_test_failed">本次测试请求失败</string>
   <string name="proactive_keep_cache_test_no_usage">服务商没有返回 token 用量</string>
   <string name="proactive_keep_cache_test_no_snapshot">还没有真实请求快照，先在聊天里发一条消息</string>
+  <string name="proactive_keep_cache_paused">已暂停续缓存，快照与最近记录保留，重新开启可直接手动测试</string>
+  <string name="proactive_keep_cache_expired">快照已超过 24 小时，需先在聊天里发一条消息</string>
   <string name="proactive_keep_cache_interval">续缓存间隔</string>
   <string name="proactive_keep_cache_interval_desc">每隔多少分钟续一次（默认 90，最短 1 分钟）；仍然最多续到 24 小时</string>
   <string name="proactive_keep_cache_history">最近 60 次续缓存</string>
-  <string name="proactive_keep_cache_history_line">%1$s%2$s 输入 %3$d · 缓存 %4$d · 命中 %5$d%% · 间隔 %6$d 分</string>
+  <string name="proactive_keep_cache_history_line">%1$s%2$s 输入 %3$d · 缓存 %4$d · 命中 %5$d%% · 间隔 %6$d 分%7$s</string>
   <string name="proactive_keep_cache_history_open">共 %1$d 条，点开查看</string>
+  <string name="proactive_keep_cache_history_open_cost">共 %1$d 条 · 本窗口累计 %2$s，点开查看</string>
   <string name="proactive_close">关闭</string>
   <string name="proactive_keep_cache_last">上次续缓存</string>
   <string name="proactive_keep_cache_result">命中缓存 %1$d / 输入 %2$d（%3$d%%）</string>
@@ -2024,7 +2027,7 @@
   <string name="tavern_section_automation">自动化</string>
   <string name="setting_page_huadeng">华灯设置</string>
   <string name="setting_page_cost">成本预估</string>
-  <string name="setting_page_cost_desc">按 token 单价估算消息成本</string>
+  <string name="setting_page_cost_desc">按 token 单价估算消息成本与续缓存记录成本</string>
   <string name="setting_cost_title">单价</string>
   <string name="setting_cost_unit">元 / 百万 token</string>
   <string name="setting_cost_cache_price">缓存价格</string>

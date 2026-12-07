@@ -49,6 +49,8 @@ import me.rerere.rikkahub.data.service.CacheKeepaliveRunner
 import me.rerere.rikkahub.data.service.CacheKeepaliveScheduler
 import me.rerere.rikkahub.data.service.CacheKeepaliveStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
+import me.rerere.rikkahub.data.model.estimateCostFromTokens
+import me.rerere.rikkahub.data.model.formatCost
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.service.ProactiveMessageService
 import me.rerere.rikkahub.data.service.ProactiveMessageWorker
@@ -95,7 +97,11 @@ fun SettingProactiveMessagePage(
     var showLogDialog by remember { mutableStateOf(false) }
     var showCacheHistoryDialog by remember { mutableStateOf(false) }
     val proactive = settings.proactiveMessageSetting
-    val cacheSnapshot = remember(proactive.keepCacheAlive) { CacheKeepaliveStore.load(context) }
+    // 切换开关或手动测试后自增，用来强制重新读盘上的快照
+    var cacheRefresh by remember { mutableStateOf(0) }
+    val cacheSnapshot = remember(proactive.keepCacheAlive, cacheRefresh) {
+        CacheKeepaliveStore.load(context)
+    }
     val scope = rememberCoroutineScope()
     val providerManager: ProviderManager = koinInject()
     var cacheTestRunning by remember { mutableStateOf(false) }
@@ -103,7 +109,29 @@ fun SettingProactiveMessagePage(
     var cacheTestError by remember { mutableStateOf<String?>(null) }
     var cacheTestHistory by remember { mutableStateOf<List<CacheKeepaliveRecord>>(emptyList()) }
     val cacheHistory = cacheTestHistory.ifEmpty { cacheSnapshot?.history.orEmpty() }
+    // 本窗口（最后一次真实请求之后）的续缓存累计成本；未配置单价时为 null
+    val cacheWindowCost = remember(cacheHistory, settings.costSetting, cacheSnapshot?.recordedAt) {
+        if (!settings.costSetting.isConfigured) {
+            null
+        } else {
+            val windowStart = cacheSnapshot?.recordedAt ?: Long.MIN_VALUE
+            cacheHistory
+                .filter { it.at >= windowStart }
+                .mapNotNull { record ->
+                    estimateCostFromTokens(
+                        settings.costSetting,
+                        record.promptTokens,
+                        record.completionTokens,
+                        record.cachedTokens,
+                    )
+                }
+                .takeIf { it.isNotEmpty() }
+                ?.sum()
+        }
+    }
     val noSnapshotMessage = stringResource(R.string.proactive_keep_cache_test_no_snapshot)
+    val expiredSnapshotMessage = stringResource(R.string.proactive_keep_cache_expired)
+    val pausedSnapshotMessage = stringResource(R.string.proactive_keep_cache_paused)
 
     // 发送目标（助手 / 对话）与其它选项并进同一组列表，避免每行各自成一个圆角卡片
     val untitledConversation = stringResource(R.string.proactive_untitled_conversation)
@@ -163,6 +191,14 @@ fun SettingProactiveMessagePage(
                         val prompt = record.promptTokens ?: 0
                         val cached = record.cachedTokens ?: 0
                         val rate = if (prompt > 0) cached * 100 / prompt else 0
+                        // 按「成本预估」里当前填的单价现算，改单价后历史金额会一起变；
+                        // 没填单价时整段省略，不留孤零零的分隔符
+                        val costText = estimateCostFromTokens(
+                            settings.costSetting,
+                            record.promptTokens,
+                            record.completionTokens,
+                            record.cachedTokens,
+                        )?.let { " · " + formatCost(it) }.orEmpty()
                         Text(
                             stringResource(
                                 R.string.proactive_keep_cache_history_line,
@@ -175,6 +211,7 @@ fun SettingProactiveMessagePage(
                                 cached,
                                 rate,
                                 (record.intervalMs / 60_000L).toInt(),
+                                costText,
                             ),
                             style = MaterialTheme.typography.labelSmall,
                         )
@@ -393,15 +430,18 @@ fun SettingProactiveMessagePage(
                         onCheckedChange = { enabled ->
                             applySetting(proactive.copy(keepCacheAlive = enabled))
                             if (enabled) {
-                                if (CacheKeepaliveStore.load(context) != null) {
+                                // 重新开启：快照还在就接着排，否则等下一次真实聊天重建
+                                if (CacheKeepaliveStore.load(context)?.canKeepAlive == true) {
                                     CacheKeepaliveScheduler.scheduleNext(
                                         context,
                                         proactive.keepCacheAliveIntervalMinutes,
                                     )
                                 }
                             } else {
-                                CacheKeepaliveStore.clear(context)
+                                // 关闭只停调度：快照与最近记录保留，重开可立即手动测试
+                                CacheKeepaliveScheduler.cancel(context)
                             }
+                            cacheRefresh++
                         },
                         headlineContent = { Text(stringResource(R.string.proactive_keep_cache)) },
                         supportingContent = { Text(stringResource(R.string.proactive_keep_cache_desc)) },
@@ -416,7 +456,7 @@ fun SettingProactiveMessagePage(
                                     placeholder = "90",
                                     onValueChange = { minutes ->
                                         applySetting(proactive.copy(keepCacheAliveIntervalMinutes = minutes))
-                                        if (proactive.keepCacheAlive && cacheSnapshot != null) {
+                                        if (proactive.keepCacheAlive && cacheSnapshot?.canKeepAlive == true) {
                                             CacheKeepaliveScheduler.scheduleNext(context, minutes)
                                         }
                                     },
@@ -431,11 +471,14 @@ fun SettingProactiveMessagePage(
                         },
                         trailingContent = {
                             TextButton(
-                                enabled = !cacheTestRunning && cacheSnapshot != null,
+                                enabled = !cacheTestRunning && cacheSnapshot?.canKeepAlive == true,
                                 onClick = {
                                     val snap = CacheKeepaliveStore.load(context)
                                     if (snap == null) {
                                         cacheTestError = noSnapshotMessage
+                                    } else if (!snap.canKeepAlive) {
+                                        // 过期快照只剩历史，不能拿空 messages 去发请求
+                                        cacheTestError = expiredSnapshotMessage
                                     } else {
                                         cacheTestError = null
                                         scope.launch {
@@ -465,6 +508,7 @@ fun SettingProactiveMessagePage(
                                                 )
                                                 CacheKeepaliveStore.updateTestResult(context, updated)
                                                 cacheTestHistory = updated.history
+                                                cacheRefresh++
                                             } finally {
                                                 cacheTestRunning = false
                                             }
@@ -524,16 +568,34 @@ fun SettingProactiveMessagePage(
                             },
                         )
                     }
+                    // 快照状态提示：关掉开关或超过 24 小时都只影响续缓存本身，记录仍在
+                    val currentSnapshot = cacheSnapshot
+                    if (currentSnapshot != null) {
+                        if (currentSnapshot.expired) {
+                            item(headlineContent = { Text(expiredSnapshotMessage) })
+                        } else if (!proactive.keepCacheAlive) {
+                            item(headlineContent = { Text(pausedSnapshotMessage) })
+                        }
+                    }
                     if (cacheHistory.isNotEmpty()) {
                         item(
                             onClick = { showCacheHistoryDialog = true },
                             headlineContent = { Text(stringResource(R.string.proactive_keep_cache_history)) },
                             supportingContent = {
+                                val windowCost = cacheWindowCost
                                 Text(
-                                    stringResource(
-                                        R.string.proactive_keep_cache_history_open,
-                                        cacheHistory.size,
-                                    )
+                                    if (windowCost != null) {
+                                        stringResource(
+                                            R.string.proactive_keep_cache_history_open_cost,
+                                            cacheHistory.size,
+                                            formatCost(windowCost),
+                                        )
+                                    } else {
+                                        stringResource(
+                                            R.string.proactive_keep_cache_history_open,
+                                            cacheHistory.size,
+                                        )
+                                    }
                                 )
                             },
                         )

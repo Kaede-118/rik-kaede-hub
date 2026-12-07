@@ -50,7 +50,18 @@ data class CacheKeepaliveSnapshot(
     val lastTestSuccess: Boolean? = null,
     /** 最近 60 次续缓存记录（旧到新） */
     val history: List<CacheKeepaliveRecord> = emptyList(),
-)
+    /**
+     * 快照是否已因超过 24 小时上限而失效。
+     *
+     * 失效只丢弃可以续缓存的前缀（[messages]），[history] 与上次结果仍保留，
+     * 便于之后回看命中率；下一次真实请求会重新生成快照并把它复位为 false。
+     */
+    val expired: Boolean = false,
+) {
+    /** 当前快照是否还能用来发续缓存请求：未过期且前缀非空 */
+    val canKeepAlive: Boolean
+        get() = !expired && messages.isNotEmpty()
+}
 
 object CacheKeepaliveStore {
     private const val FILE = "cache_keepalive.json"
@@ -106,6 +117,24 @@ object CacheKeepaliveStore {
         history = (snapshot.history + record).takeLast(60),
     )
 
+    /**
+     * 让快照过期：只丢弃可以续缓存的前缀（messages），保留最近 60 条记录与上次结果。
+     *
+     * 24 小时上限到达时调用它而不是 [clear]，这样命中率历史不会跟着一起消失。
+     */
+    fun expire(context: Context) {
+        val current = cached ?: load(context) ?: return
+        if (current.expired && current.messages.isEmpty()) return
+        val expiredSnapshot = current.copy(messages = emptyList(), expired = true)
+        cached = expiredSnapshot
+        write(context, expiredSnapshot)
+    }
+
+    /**
+     * 彻底清空快照与历史记录。
+     *
+     * 注意：「关闭续缓存开关」不会调用它（只停调度），这里保留给需要完全抹除数据的场合。
+     */
     fun clear(context: Context) {
         cached = null
         runCatching { java.io.File(context.filesDir, FILE).delete() }

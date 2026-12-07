@@ -1243,7 +1243,7 @@
   <string name="proactive_section_interval">Trigger Interval</string>
   <string name="proactive_section_cache">Session cache</string>
   <string name="proactive_keep_cache">Keep prefix cache alive</string>
-  <string name="proactive_keep_cache_desc">Every 1.5 hours after the last real request, resend the same prefix to keep the provider cache warm, for up to 24 hours. The keepalive reply is not saved, but it does cost input tokens.</string>
+  <string name="proactive_keep_cache_desc">Every 1.5 hours after the last real request, resend the same prefix to keep the provider cache warm, for up to 24 hours. The keepalive reply is not saved, but it does cost input tokens. Turning the switch off only stops the schedule; the snapshot and recent records stay.</string>
   <string name="proactive_keep_cache_test">Manual cache test</string>
   <string name="proactive_keep_cache_test_desc">Send one keepalive request using the current snapshot; shows this request’s tokens and hit rate without changing the 90-minute timer</string>
   <string name="proactive_keep_cache_test_run">Test</string>
@@ -1253,11 +1253,14 @@
   <string name="proactive_keep_cache_test_failed">The test request failed</string>
   <string name="proactive_keep_cache_test_no_usage">Provider returned no token usage</string>
   <string name="proactive_keep_cache_test_no_snapshot">No real request snapshot yet; send a chat message first</string>
+  <string name="proactive_keep_cache_paused">Keepalive paused; snapshot and recent records are kept, so re-enabling allows a manual test right away</string>
+  <string name="proactive_keep_cache_expired">Snapshot is older than 24 hours; send a chat message first</string>
   <string name="proactive_keep_cache_interval">Keepalive interval</string>
   <string name="proactive_keep_cache_interval_desc">Minutes between keepalive requests (default 90, minimum 1); still capped at 24 hours</string>
   <string name="proactive_keep_cache_history">Last 60 keepalives</string>
-  <string name="proactive_keep_cache_history_line">%1$s%2$s prompt %3$d · cached %4$d · %5$d%% hit · %6$d min apart</string>
+  <string name="proactive_keep_cache_history_line">%1$s%2$s prompt %3$d · cached %4$d · %5$d%% hit · %6$d min apart%7$s</string>
   <string name="proactive_keep_cache_history_open">%1$d records; tap to view</string>
+  <string name="proactive_keep_cache_history_open_cost">%1$d records · %2$s this window; tap to view</string>
   <string name="proactive_close">Close</string>
   <string name="proactive_keep_cache_last">Last keepalive</string>
   <string name="proactive_keep_cache_result">Cached %1$d / prompt %2$d (%3$d%%)</string>
@@ -2033,7 +2036,7 @@
   <string name="tavern_section_automation">Automation</string>
   <string name="setting_page_huadeng">HuaDeng Settings</string>
   <string name="setting_page_cost">Cost estimate</string>
-  <string name="setting_page_cost_desc">Estimate message cost from token prices</string>
+  <string name="setting_page_cost_desc">Estimate message cost and cache-keepalive cost from token prices</string>
   <string name="setting_cost_title">Unit prices</string>
   <string name="setting_cost_unit">CNY per 1M tokens</string>
   <string name="setting_cost_cache_price">Cached price</string>

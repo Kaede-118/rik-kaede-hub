@@ -25,14 +25,17 @@ class CacheKeepaliveWorker(
         val koin = GlobalContext.get()
         val settings = koin.get<SettingsStore>().settingsFlow.first()
         if (!settings.proactiveMessageSetting.keepCacheAlive) {
-            CacheKeepaliveStore.clear(applicationContext)
+            // 开关关闭只停止调度：快照与最近记录保留，重新开启后能直接手动测试
+            CacheKeepaliveScheduler.cancel(applicationContext)
             return Result.success()
         }
 
         val snapshot = CacheKeepaliveStore.load(applicationContext) ?: return Result.success()
         val now = System.currentTimeMillis()
-        if (now - snapshot.recordedAt >= CacheKeepaliveScheduler.MAX_AGE_MS) {
-            CacheKeepaliveStore.clear(applicationContext)
+        if (!snapshot.canKeepAlive || now - snapshot.recordedAt >= CacheKeepaliveScheduler.MAX_AGE_MS) {
+            // 超过 24 小时上限：只丢弃可续的前缀，保留历史记录供回看
+            CacheKeepaliveStore.expire(applicationContext)
+            CacheKeepaliveScheduler.cancel(applicationContext)
             return Result.success()
         }
 
