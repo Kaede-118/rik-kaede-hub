@@ -187,6 +187,16 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("plugin_author")
     data object PluginAuthor : LocalToolOption()
+
+    /** 用量统计：查询 token 用量与成本。 */
+    @Serializable
+    @SerialName("usage_stats")
+    data object UsageStats : LocalToolOption()
+
+    /** 模型单价：查询/新增/修改/删除按模型配置的价格。 */
+    @Serializable
+    @SerialName("model_price")
+    data object ModelPrice : LocalToolOption()
 }
 
 class LocalTools(
@@ -523,7 +533,11 @@ class LocalTools(
 
     /** 按选项分组：懒加载按组登记，模型只在需要时加载 */
     fun getToolGroups(options: List<LocalToolOption>): Map<String, List<Tool>> =
-        options.distinct().associate { it.groupId() to getTools(listOf(it)) }
+        options.distinct()
+            .associate { it.groupId() to getTools(listOf(it)) }
+            // 空分组不要注册：usage_stats / model_price 由 ChatService 直接挂到工具列表，
+            // 这里再出现一个空的 usage 组，会让 load_tools 报「未知分组: usage」
+            .filterValues { it.isNotEmpty() }
 
     fun getTools(options: List<LocalToolOption>): List<Tool> {
         val tools = mutableListOf<Tool>()
@@ -640,4 +654,6 @@ fun LocalToolOption.groupId(): String = when (this) {
     LocalToolOption.BrowserAgent -> "browser"
     LocalToolOption.SettingsControl -> "settings"
     LocalToolOption.PluginAuthor -> "plugin"
+    LocalToolOption.UsageStats -> "usage"
+    LocalToolOption.ModelPrice -> "usage"
 }

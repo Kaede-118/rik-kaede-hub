@@ -2,6 +2,7 @@ package me.rerere.ai.provider
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.Tool
@@ -84,6 +85,13 @@ data class TextGenerationParams(
     // reasoning / thinking），而不是传 "none" 之类的关闭值——实测部分中转站
     // 只要收到该字段就会开启思考链，故必须整个字段都不出现。
     val disableReasoning: Boolean = false,
+    /**
+     * 非序列化回调：HTTP 响应头到达（SSE 连接建立）时触发。
+     *
+     * 用来把界面从「正在连接服务器」切到「等待模型响应」——这两个阶段之间
+     * 可能隔着排队和 prefill，用户需要知道现在卡在哪一段。
+     */
+    @Transient val onConnected: (() -> Unit)? = null,
 )
 
 @Serializable

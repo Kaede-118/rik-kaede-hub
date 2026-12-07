@@ -178,6 +178,11 @@ class ChatCompletionsAPI(
         }
 
         val listener = object : EventSourceListener() {
+            // 响应头到达即视为「服务器已接受请求」，之后才是排队 / prefill / 首 token
+            override fun onOpen(eventSource: EventSource, response: Response) {
+                params.onConnected?.invoke()
+            }
+
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,

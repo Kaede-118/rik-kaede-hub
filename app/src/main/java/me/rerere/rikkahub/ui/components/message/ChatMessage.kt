@@ -172,7 +172,7 @@ fun ChatMessage(
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (!message.parts.isEmptyUIMessage()) {
             Row(
@@ -245,6 +245,7 @@ fun ChatMessage(
                 ChatMessageActionButtons(
                     message = message,
                     onRegenerate = onRegenerate,
+                    onEdit = onEdit,
                     onImpersonate = onImpersonate,
                     node = node,
                     onUpdate = onUpdate,
@@ -519,7 +520,7 @@ private fun MessagePartsBlock(
                                                     .liquidGlassHighlight(intensity = 0.6f)
                                             )
                                         }
-                                        Column(modifier = Modifier.padding(8.dp)) {
+                                        Column(modifier = Modifier.padding(6.dp)) {
                                             MarkdownBlock(
                                                 content = displayStRegexedText(
                                                     raw = part.text,
@@ -602,7 +603,7 @@ private fun MessagePartsBlock(
                                                         .liquidGlassHighlight(intensity = 0.6f)
                                                 )
                                             }
-                                            Column(modifier = Modifier.padding(8.dp)) {
+                                            Column(modifier = Modifier.padding(6.dp)) {
                                                 MarkdownBlock(
                                                     content = displayStRegexedText(
                                                         raw = part.text,

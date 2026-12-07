@@ -57,7 +57,9 @@ import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Message01
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.PercentCircle
+import me.rerere.hugeicons.stroke.MoneyBag02
 import me.rerere.hugeicons.stroke.Rocket01
+import me.rerere.rikkahub.data.model.formatCost
 import me.rerere.hugeicons.stroke.Upload02
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
@@ -152,7 +154,11 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                             RankingCard(
                                 title = stringResource(R.string.stats_page_by_model),
                                 items = usage.models.map { model ->
-                                    (model.name ?: stringResource(R.string.stats_page_unknown_model)) to model.totalTokens
+                                    RankingItem(
+                                        label = model.name ?: stringResource(R.string.stats_page_unknown_model),
+                                        tokens = model.totalTokens,
+                                        cost = model.cost,
+                                    )
                                 },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
@@ -160,7 +166,13 @@ fun StatsPage(vm: StatsVM = koinViewModel()) {
                         item {
                             RankingCard(
                                 title = stringResource(R.string.stats_page_by_source),
-                                items = usage.sources.map { source -> sourceLabel(source) to source.totalTokens },
+                                items = usage.sources.map { source ->
+                                    RankingItem(
+                                        label = sourceLabel(source),
+                                        tokens = source.totalTokens,
+                                        cost = source.cost,
+                                    )
+                                },
                                 modifier = Modifier.padding(horizontal = 8.dp),
                             )
                         }
@@ -466,6 +478,19 @@ private fun UsageTotalsGrid(usage: UsageStats, modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
+            // 按模型单价现算：任一模型没配价时只覆盖已知部分，标签上明确标出来
+            StatCard(
+                modifier = Modifier.weight(1f),
+                icon = HugeIcons.MoneyBag02,
+                label = stringResource(
+                    if (usage.unpricedModels > 0) {
+                        R.string.stats_page_cost_partial
+                    } else {
+                        R.string.stats_page_cost
+                    }
+                ),
+                value = usage.totalCost?.let { formatCost(it) } ?: "-",
+            )
             StatCard(
                 modifier = Modifier.weight(1f),
                 icon = HugeIcons.Clock01,
@@ -643,21 +668,34 @@ private fun UsageColumnChart(
     }
 }
 
-/** 单色横向条形排行，条长按第一名缩放，右侧标出用量和占比 */
+/** 排行的一行：名称、用量、成本（单价没配时为 null） */
+private data class RankingItem(
+    val label: String,
+    val tokens: Long,
+    val cost: Double? = null,
+)
+
+/** 单色横向条形排行，条长按第一名缩放，右侧标出用量、占比和成本 */
 @Composable
-private fun RankingCard(title: String, items: List<Pair<String, Long>>, modifier: Modifier = Modifier) {
+private fun RankingCard(title: String, items: List<RankingItem>, modifier: Modifier = Modifier) {
     val otherLabel = stringResource(R.string.stats_page_other)
     val rows = remember(items, otherLabel) {
-        val sorted = items.filter { it.second > 0 }.sortedByDescending { it.second }
+        val sorted = items.filter { it.tokens > 0 }.sortedByDescending { it.tokens }
         if (sorted.size <= RANKING_LIMIT) {
             sorted
         } else {
-            sorted.take(RANKING_LIMIT - 1) + (otherLabel to sorted.drop(RANKING_LIMIT - 1).sumOf { it.second })
+            val rest = sorted.drop(RANKING_LIMIT - 1)
+            sorted.take(RANKING_LIMIT - 1) + RankingItem(
+                label = otherLabel,
+                tokens = rest.sumOf { it.tokens },
+                // 「其它」里只要有一个配了单价就给出合计，全没配则继续显示未配置
+                cost = rest.mapNotNull { it.cost }.takeIf { it.isNotEmpty() }?.sum(),
+            )
         }
     }
     if (rows.isEmpty()) return
-    val total = rows.sumOf { it.second }
-    val max = rows.maxOf { it.second }
+    val total = rows.sumOf { it.tokens }
+    val max = rows.maxOf { it.tokens }
 
     Card(modifier = modifier.fillMaxWidth(), colors = CustomColors.cardColorsOnSurfaceContainer) {
         Column(
@@ -665,12 +703,13 @@ private fun RankingCard(title: String, items: List<Pair<String, Long>>, modifier
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(text = title, style = MaterialTheme.typography.titleMedium)
-            rows.forEach { (label, tokens) ->
+            rows.forEach { item ->
                 RankingRow(
-                    label = label,
-                    tokens = tokens,
-                    fraction = tokens.toFloat() / max,
-                    share = tokens.toFloat() / total,
+                    label = item.label,
+                    tokens = item.tokens,
+                    cost = item.cost,
+                    fraction = item.tokens.toFloat() / max,
+                    share = item.tokens.toFloat() / total,
                 )
             }
         }
@@ -678,7 +717,7 @@ private fun RankingCard(title: String, items: List<Pair<String, Long>>, modifier
 }
 
 @Composable
-private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Float) {
+private fun RankingRow(label: String, tokens: Long, cost: Double?, fraction: Float, share: Float) {
     val barColor = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
@@ -693,7 +732,14 @@ private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Floa
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${formatTokens(tokens)} · ${"%.0f".format(share * 100)}%",
+                text = buildString {
+                    append(formatTokens(tokens))
+                    append(" · ")
+                    append("%.0f".format(share * 100))
+                    append("%")
+                    append(" · ")
+                    append(cost?.let { formatCost(it) } ?: "-")
+                },
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -726,7 +772,7 @@ private fun RankingRow(label: String, tokens: Long, fraction: Float, share: Floa
 }
 
 @Composable
-private fun sourceLabel(source: SourceUsage): String {
+private fun sourceLabel(source: SourceUsageItem): String {
     val usageSource = UsageSource.entries.find { it.name == source.source } ?: return source.source
     return stringResource(
         when (usageSource) {
@@ -741,7 +787,7 @@ private fun sourceLabel(source: SourceUsage): String {
     )
 }
 
-private val SourceUsage.totalTokens get() = promptTokens + completionTokens
+
 
 @Composable
 private fun StatCard(

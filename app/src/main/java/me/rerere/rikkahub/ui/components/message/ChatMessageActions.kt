@@ -49,6 +49,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.CheckmarkSquare02
 import me.rerere.hugeicons.stroke.Copy01
+import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.FavouriteCircle
@@ -80,6 +81,7 @@ fun ColumnScope.ChatMessageActionButtons(
     node: MessageNode,
     onUpdate: (MessageNode) -> Unit,
     onRegenerate: () -> Unit,
+    onEdit: () -> Unit,
     onImpersonate: (() -> Unit)? = null,
     onOpenActionSheet: () -> Unit,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
@@ -111,6 +113,15 @@ fun ColumnScope.ChatMessageActionButtons(
                 icon = HugeIcons.Copy01,
                 contentDescription = stringResource(R.string.copy),
                 onClick = { context.copyMessageToClipboard(message) },
+            )
+        }
+
+        // 编辑按钮直接放在气泡下方，之前只藏在「更多」里，改一句话要多点两步
+        if (!hidden(display.hideAllMessageActionBar)) {
+            ChatMessageActionButton(
+                icon = HugeIcons.PencilEdit01,
+                contentDescription = stringResource(R.string.edit),
+                onClick = onEdit,
             )
         }
 

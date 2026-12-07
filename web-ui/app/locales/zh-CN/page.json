@@ -28,6 +28,10 @@
       "no_message_description": "当前会话还没有消息"
     },
     "welcome_prompt": "有什么可以帮助你的？",
+    "waiting": {
+      "response": "等待模型响应 · {{seconds}} 秒",
+      "response_slow": "等待模型响应 · {{seconds}} 秒（可能排队或处理长上下文）"
+    },
     "user": {
       "default_name": "用户"
     },

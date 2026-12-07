@@ -9,6 +9,10 @@ import rehypeRaw from "rehype-raw";
 import { cn } from "~/lib/utils";
 import { getCodePreviewLanguage } from "~/components/workbench/code-preview-language";
 import { useOptionalWorkbench } from "~/components/workbench/workbench-context";
+import {
+  WorkspaceFileContext,
+  resolveWorkspaceHref,
+} from "~/components/message/workspace-file-context";
 import { useSettingsStore } from "~/stores";
 import { CodeBlock } from "./code-block";
 import "katex/dist/katex.min.css";
@@ -24,6 +28,10 @@ const CODE_BLOCK_REGEX = /```[\s\S]*?```|`[^`\n]*`/g;
 
 // Preprocess markdown content
 function preProcess(content: string): string {
+  // Streamdown 的 Mermaid 组件在流式重渲染时会触发 React #310（hook 数量不一致），
+  // 整个页面掉进错误边界。这里把 mermaid 围栏降级成普通代码块，图暂不渲染；
+  // 需要看图时仍可走工作台的代码预览。
+  content = content.replace(/\`\`\`mermaid\b/g, "\`\`\`text");
   // Find all code block positions
   const codeBlocks: { start: number; end: number }[] = [];
   let match;
@@ -86,6 +94,9 @@ export default function Markdown({
 }: MarkdownProps) {
   const { t } = useTranslation("markdown");
   const workbench = useOptionalWorkbench();
+  // 消息正文里的工作区文件链接（裸文件名或 /workspace/...）走预览/下载弹窗，
+  // 由 ChatMessage 提供上下文；没有上下文时退回浏览器默认行为
+  const workspaceFileContext = React.useContext(WorkspaceFileContext);
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
   const processedContent = React.useMemo(() => preProcess(content), [content]);
   const handlePreviewCode = React.useCallback(
@@ -184,6 +195,24 @@ export default function Markdown({
                   </a>
                 );
               }
+            }
+
+            // 工作区文件链接（裸文件名或 /workspace/...）走预览/下载弹窗，
+            // 不要交给浏览器直接下载或 404；不是文件链接则保持原行为
+            const workspaceTarget = resolveWorkspaceHref(href, workspaceFileContext.files);
+            if (workspaceTarget) {
+              return (
+                <a
+                  href={href}
+                  {...props}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    workspaceFileContext.openFile(workspaceTarget);
+                  }}
+                >
+                  {children}
+                </a>
+              );
             }
 
             return (

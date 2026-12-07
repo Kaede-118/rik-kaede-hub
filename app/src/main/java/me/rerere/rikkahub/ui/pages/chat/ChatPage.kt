@@ -874,6 +874,10 @@ private fun ChatPageContent(
                     inputState.setMessageText(msg.toText())
                 },
                 onEdit = { msg ->
+                    // 说错话要马上改：进编辑前先停掉正在跑的生成，免得改完又被旧回复顶掉
+                    if (loadingJob != null) {
+                        vm.stopGeneration()
+                    }
                     inputState.setContents(msg.parts)
                     inputState.editingMessage = msg.id
                 },

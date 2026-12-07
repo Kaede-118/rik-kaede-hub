@@ -51,6 +51,8 @@ data class Settings(
     val networkSetting: NetworkSetting = NetworkSetting(),
     // 成本预估的 token 单价（元 / 百万 token）
     val costSetting: CostSetting = CostSetting(),
+    // 模型级单价：key 为模型 UUID 字符串或 API modelId，命中时覆盖全局 costSetting
+    val modelPrices: Map<String, ModelPrice> = emptyMap(),
     val huadengSettings: HuaDengSettings = HuaDengSettings(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
@@ -220,6 +222,31 @@ data class CostSetting(
 ) {
     val isConfigured: Boolean
         get() = cachePricePerMillion > 0 || inputPricePerMillion > 0 || outputPricePerMillion > 0
+}
+
+/**
+ * 单个模型的价格（元 / 百万 token）。
+ *
+ * 统计页按模型分别计价：优先用模型级单价，没有配置时回退到全局 [CostSetting]。
+ * 模型价格经常查不到，所以允许由模型通过工具写入或用户手动补。
+ */
+@Serializable
+data class ModelPrice(
+    val cachePricePerMillion: Double = 0.0,
+    val inputPricePerMillion: Double = 0.0,
+    val outputPricePerMillion: Double = 0.0,
+) {
+    val isConfigured: Boolean
+        get() = cachePricePerMillion > 0 || inputPricePerMillion > 0 || outputPricePerMillion > 0
+
+    companion object {
+        /** 全局单价转成模型单价，用于回退 */
+        fun from(setting: CostSetting): ModelPrice = ModelPrice(
+            cachePricePerMillion = setting.cachePricePerMillion,
+            inputPricePerMillion = setting.inputPricePerMillion,
+            outputPricePerMillion = setting.outputPricePerMillion,
+        )
+    }
 }
 
 /**

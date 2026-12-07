@@ -59,6 +59,32 @@ interface UsageRecordDAO {
             "GROUP BY source ORDER BY SUM(prompt_tokens + completion_tokens) DESC"
     )
     suspend fun getTotalsBySource(since: Long): List<SourceUsage>
+
+    /**
+     * 按时间桶 × 模型汇总。
+     *
+     * 单价是「按模型」配置的，纯 token 的时间序列算不出成本，必须把模型维度一起带出来。
+     */
+    @Query(
+        "SELECT strftime(:format, created_at / 1000, 'unixepoch', 'localtime') AS bucket, " +
+            "model_id AS modelId, MAX(model_name) AS modelName, " +
+            "SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens, " +
+            "SUM(cached_tokens) AS cachedTokens " +
+            "FROM usage_record WHERE created_at >= :since " +
+            "GROUP BY bucket, COALESCE(model_id, model_name) ORDER BY bucket"
+    )
+    suspend fun getTotalsByBucketAndModel(format: String, since: Long): List<BucketModelUsage>
+
+    /** 按来源 × 模型汇总，用于给每个来源单独算成本 */
+    @Query(
+        "SELECT source, model_id AS modelId, MAX(model_name) AS modelName, " +
+            "SUM(prompt_tokens) AS promptTokens, SUM(completion_tokens) AS completionTokens, " +
+            "SUM(cached_tokens) AS cachedTokens " +
+            "FROM usage_record WHERE created_at >= :since " +
+            "GROUP BY source, COALESCE(model_id, model_name) " +
+            "ORDER BY SUM(prompt_tokens + completion_tokens) DESC"
+    )
+    suspend fun getTotalsBySourceAndModel(since: Long): List<SourceModelUsage>
 }
 
 data class UsageTotals(
@@ -89,6 +115,26 @@ data class ModelUsage(
 
 data class SourceUsage(
     val source: String,
+    val promptTokens: Long,
+    val completionTokens: Long,
+    val cachedTokens: Long,
+)
+
+/** 时间桶 × 模型的 token 汇总，成本在应用层按模型单价计算 */
+data class BucketModelUsage(
+    val bucket: String,
+    val modelId: String?,
+    val modelName: String?,
+    val promptTokens: Long,
+    val completionTokens: Long,
+    val cachedTokens: Long,
+)
+
+/** 来源 × 模型的 token 汇总 */
+data class SourceModelUsage(
+    val source: String,
+    val modelId: String?,
+    val modelName: String?,
     val promptTokens: Long,
     val completionTokens: Long,
     val cachedTokens: Long,

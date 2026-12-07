@@ -22,10 +22,19 @@ function formatMessageTimestamp(
   const timestamp = Date.parse(createdAt) + (ttftMs ?? 0);
   if (Number.isNaN(timestamp)) return null;
 
-  return new Intl.DateTimeFormat(locale || undefined, {
-    dateStyle: "medium",
-    timeStyle: "medium",
-  }).format(timestamp);
+  // 对齐 QQ 的紧凑排版：只显示时:分，不是今天的消息才带上月/日
+  const date = new Date(timestamp);
+  const today = new Date();
+  const sameDay =
+    date.getFullYear() === today.getFullYear() &&
+    date.getMonth() === today.getMonth() &&
+    date.getDate() === today.getDate();
+  return new Intl.DateTimeFormat(
+    locale || undefined,
+    sameDay
+      ? { hour: "2-digit", minute: "2-digit" }
+      : { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" },
+  ).format(date);
 }
 
 export function ChatMessageAvatarRow({
@@ -60,13 +69,15 @@ export function ChatMessageAvatarRow({
     return (
       <div className="flex w-full justify-end">
         <div className="flex items-center gap-2">
-          <div className="min-w-0 text-right">
-            <div className="truncate text-sm font-medium text-foreground/90">{userName}</div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="truncate text-xs font-medium text-foreground/90">{userName}</span>
             {createdAtLabel ? (
-              <div className="truncate text-xs text-muted-foreground/80">{createdAtLabel}</div>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
+                {createdAtLabel}
+              </span>
             ) : null}
           </div>
-          <UIAvatar name={userName} avatar={displaySetting.userAvatar} className="size-9" />
+          <UIAvatar name={userName} avatar={displaySetting.userAvatar} className="size-8" />
         </div>
       </div>
     );
@@ -90,11 +101,11 @@ export function ChatMessageAvatarRow({
   const title = useAssistantAvatar ? assistantName : modelName;
 
   const icon = !showModelIcon ? null : useAssistantAvatar ? (
-    <UIAvatar name={assistantName} avatar={assistant?.avatar} className="size-9" />
+    <UIAvatar name={assistantName} avatar={assistant?.avatar} className="size-8" />
   ) : modelInfo ? (
     <AIIcon
       name={modelInfo.modelId}
-      size={36}
+      size={32}
       loading={loading}
       className="bg-secondary"
       imageClassName="h-[72%] w-[72%]"
@@ -109,10 +120,12 @@ export function ChatMessageAvatarRow({
       <div className="flex min-w-0 items-center gap-2">
         {icon}
         {showModelName ? (
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium text-foreground/90">{title}</div>
+          <div className="flex min-w-0 items-baseline gap-1.5">
+            <span className="truncate text-xs font-medium text-foreground/90">{title}</span>
             {createdAtLabel ? (
-              <div className="truncate text-xs text-muted-foreground/80">{createdAtLabel}</div>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
+                {createdAtLabel}
+              </span>
             ) : null}
           </div>
         ) : null}

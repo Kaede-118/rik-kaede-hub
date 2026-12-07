@@ -1106,6 +1106,11 @@ class GenerationLoop(
             enableProxyFix = assistant.enableProxyFix || settings.huadengSettings.enableProxyFix,
             // 思考档位 OFF 时显式关闭：部分上游忽略档位参数，只省略字段会沿用服务端默认
             disableReasoning = assistant.reasoningLevel == me.rerere.ai.core.ReasoningLevel.OFF,
+            // 响应头到达：服务器已接受请求，接下来是排队 / prefill / 首 token。
+            // 与「正在连接服务器」分开显示，用户才知道卡在哪一段。
+            onConnected = {
+                processingStatus.value = context.getString(R.string.chat_phase_waiting_response)
+            },
         )
         // 官方链由 AgentLoop 记录用量，本地链不经过那里，必须在这里自己记
         val recordingProvider = usageRecorder.wrap(
@@ -1179,6 +1184,9 @@ class GenerationLoop(
                                 messages = requestMessages,
                             )
                         }
+                        // 统一显示「等待模型响应」：连接与排队在界面上分不出明显区别，
+                        // 两段文案反而让人觉得一直卡在连接上
+                        processingStatus.value = context.getString(R.string.chat_phase_waiting_response)
                         recordingProvider.streamText(
                             providerSetting = provider,
                             messages = requestMessages,
@@ -1191,6 +1199,8 @@ class GenerationLoop(
                                 attemptMessages = streamChunkHandler.handle(attemptMessages, chunk)
                                 if (firstChunkMark == null) {
                                     firstChunkMark = TimeSource.Monotonic.markNow()
+                                    // 首 token 已到，连接/等待阶段结束
+                                    processingStatus.value = null
                                     if (chunk !is StreamChunk.Usage) {
                                         stepTtftMs = stepMark.elapsedNow().inWholeMilliseconds
                                     }

@@ -100,6 +100,8 @@ import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.createShellTools
 import me.rerere.rikkahub.data.ai.tools.createPythonTool
 import me.rerere.rikkahub.data.ai.tools.createDatabaseQueryTool
+import me.rerere.rikkahub.data.ai.tools.createUsageStatsTool
+import me.rerere.rikkahub.data.ai.tools.createModelPriceTool
 import me.rerere.rikkahub.data.ai.tools.createCalculatorTool
 import me.rerere.rikkahub.data.ai.tools.createWebFetchTool
 import me.rerere.rikkahub.data.ai.tools.createTaskTools
@@ -1682,8 +1684,16 @@ class ChatService(
                     AppEvent.ChatGenerationEnded(
                         conversationId = conversationId,
                         senderName = senderName,
-                        contentPreview = updatedConversation.currentMessages.lastOrNull()
-                            ?.toText()?.take(50)?.trim() ?: "",
+                        // 通知正文取「本轮最后一次回复」：多步工具调用会产生多条助手消息，
+                        // 直接取 lastOrNull().toText() 在多步场景下会落到本轮第一条正文上，
+                        // 用户看到的永远是开头那句。这里从后往前找，遇到用户消息即停。
+                        contentPreview = updatedConversation.currentMessages
+                            .asReversed()
+                            .takeWhile { it.role != MessageRole.USER }
+                            .firstOrNull { message ->
+                                message.role == MessageRole.ASSISTANT && message.toText().isNotBlank()
+                            }
+                            ?.toText()?.take(50)?.trim().orEmpty(),
                     )
                 )
             }.collect { chunk ->
@@ -2408,6 +2418,10 @@ class ChatService(
                 if (assistant.localTools.contains(LocalToolOption.DatabaseQuery)) {
                     add(createDatabaseQueryTool(database))
                 }
+                // 用量统计与模型单价不挂在助手开关上：老会话的 localTools 快照里没有这两项，
+                // 依赖开关会让它们在新包下依然「不可用」。两个工具都很轻，直接常驻。
+                add(createUsageStatsTool(database, settingsStore))
+                add(createModelPriceTool(settingsStore))
                 if (assistant.localTools.contains(LocalToolOption.Calculator)) {
                     add(createCalculatorTool(context))
                 }
@@ -3083,12 +3097,17 @@ class ChatService(
 
     // ---- 消息操作 ----
 
+    /**
+     * 编辑一条消息：生成一条新的分支版本，并（用户消息）直接重发。
+     *
+     * @return 编辑后新生成的这条消息；目标不存在或未改动时为 null
+     */
     suspend fun editMessage(
         conversationId: Uuid,
         messageId: Uuid,
         parts: List<UIMessagePart>
-    ) {
-        if (parts.isEmptyInputMessage()) return
+    ): UIMessage? {
+        if (parts.isEmptyInputMessage()) return null
 
         val currentConversation = getConversationFlow(conversationId).value
         val settings = settingsStore.awaitLoaded()
@@ -3101,6 +3120,7 @@ class ChatService(
             currentConversation.modeInjectionIds,
         )
         var edited = false
+        var editedMessage: UIMessage? = null
 
         val updatedNodes = currentConversation.messageNodes.map { node ->
             if (!node.messages.any { it.id == messageId }) {
@@ -3118,28 +3138,52 @@ class ChatService(
                 )
             }
 
+            val newMessage = UIMessage(
+                role = node.role,
+                parts = processedParts,
+                // 编辑的是原消息的内容，来源仍是生成它的模型
+                modelId = original.modelId,
+                modelSnapshot = original.modelSnapshot,
+            )
+            editedMessage = newMessage
             node.copy(
-                messages = node.messages + UIMessage(
-                    role = node.role,
-                    parts = processedParts,
-                    // 编辑的是原消息的内容，来源仍是生成它的模型
-                    modelId = original.modelId,
-                    modelSnapshot = original.modelSnapshot,
-                ),
+                messages = node.messages + newMessage,
                 selectIndex = node.messages.size
             )
         }
 
-        if (!edited) return
+        if (!edited) return null
 
         // 用户主动删除消息：节点变少是预期行为，显式放行。
         // 不传 allowShrink 会被「节点数不得变少」的防线拦下，表现是
         // 界面上消息消失了、重启后又回来——那是另一种 bug。
-        saveConversation(
-            conversationId,
-            currentConversation.copy(messageNodes = updatedNodes),
-            allowShrink = true,
-        )
+        val target = editedMessage
+        if (target != null && target.role == MessageRole.USER) {
+            // 编辑确认 = 丢弃旧回复重新生成。先截断这条用户消息之后的所有节点，
+            // 再走「用户消息提交后生成」的同一条路径；旧回复不留分支，避免 UI 先
+            // 显示旧回复、生成完才被新回复替换，中间还误报一次生成结束。
+            val nodeIndex = updatedNodes.indexOfFirst { node ->
+                node.messages.any { it.id == target.id }
+            }
+            val truncatedNodes = if (nodeIndex >= 0) {
+                updatedNodes.subList(0, nodeIndex + 1).toList()
+            } else {
+                updatedNodes
+            }
+            saveConversation(
+                conversationId,
+                currentConversation.copy(messageNodes = truncatedNodes),
+                allowShrink = true,
+            )
+            regenerateAtMessage(conversationId, target)
+        } else {
+            saveConversation(
+                conversationId,
+                currentConversation.copy(messageNodes = updatedNodes),
+                allowShrink = true,
+            )
+        }
+        return target
     }
 
     suspend fun forkConversationAtMessage(

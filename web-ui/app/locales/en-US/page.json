@@ -28,6 +28,10 @@
       "no_message_description": "This conversation does not have any messages yet"
     },
     "welcome_prompt": "How can I help you?",
+    "waiting": {
+      "response": "Waiting for model · {{seconds}}s",
+      "response_slow": "Waiting for model · {{seconds}}s (queued or long context)"
+    },
     "user": {
       "default_name": "User"
     },

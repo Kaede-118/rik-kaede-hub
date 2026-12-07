@@ -7,6 +7,7 @@ import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.LocalTools
+import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.qq.QqBotClient
@@ -158,7 +159,8 @@ val appModule = module {
             conversationRepo = get(),
             folderRepo = get(),
             settingsStore = get(),
-            filesManager = get()
+            filesManager = get(),
+            workspaceRepository = get<WorkspaceRepository>()
         )
     }
 }

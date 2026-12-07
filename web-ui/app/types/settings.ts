@@ -6,6 +6,10 @@ export interface DisplaySetting {
   userNickname: string;
   userAvatar?: AssistantAvatar;
   showUserAvatar: boolean;
+  /** 助手消息是否套气泡；与手机端「偏好设置 → 助手气泡」是同一个开关 */
+  showAssistantBubble?: boolean;
+  /** 气泡不透明度（0~1） */
+  bubbleOpacity?: number;
   showModelIcon?: boolean;
   showModelName: boolean;
   showTokenUsage: boolean;

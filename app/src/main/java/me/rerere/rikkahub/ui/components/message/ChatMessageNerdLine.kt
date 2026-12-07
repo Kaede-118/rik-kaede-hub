@@ -131,13 +131,6 @@ fun ChatMessageNerdLine(
                         icon = { StatsIcon(HugeIcons.Download04, stringResource(R.string.chat_message_usage_output)) },
                         content = { Text(text = "${stats.total.completionTokens.formatNumber()} tokens") }
                     )
-                    // 单轮消息成本：按设置里的 token 单价估算
-                    if (messageCost != null) {
-                        StatsItem(
-                            icon = { StatsIcon(HugeIcons.MoneyBag02, stringResource(R.string.chat_message_usage_cost_label)) },
-                            content = { Text(text = stringResource(R.string.chat_message_usage_cost, formatCost(messageCost))) }
-                        )
-                    }
                     // 累计缓存量与命中率（累计命中 / 累计输入），只有服务商回报过缓存用量时才显示
                     val cacheHitRate = stats.cacheHitRate
                     if (cacheHitRate != null) {
@@ -150,6 +143,14 @@ fun ChatMessageNerdLine(
                                         stringResource(R.string.chat_message_usage_cache_hit, cacheHitRate)
                                 )
                             }
+                        )
+                    }
+                    // 单轮消息成本：按设置里的 token 单价估算；放在命中率之后，形成
+                    // 「输入 → 输出 → 缓存命中 → 因此省下多少钱」的阅读顺序
+                    if (messageCost != null) {
+                        StatsItem(
+                            icon = { StatsIcon(HugeIcons.MoneyBag02, stringResource(R.string.chat_message_usage_cost_label)) },
+                            content = { Text(text = stringResource(R.string.chat_message_usage_cost, formatCost(messageCost))) }
                         )
                     }
                     // 截至本条消息的上下文占用：最后一次请求的输入 + 输出，窗口已知时附带占比

@@ -1095,6 +1095,9 @@ val ALWAYS_ADD_LOCAL_TOOLS: List<LocalToolOption> = listOf(
     LocalToolOption.SettingsControl,
     LocalToolOption.PluginAuthor,
     LocalToolOption.PresentFile,
+    // 用量统计与模型单价：模型需要能自己查账、自己补价格
+    LocalToolOption.UsageStats,
+    LocalToolOption.ModelPrice,
 )
 
 /** 把已经不存在的旧序列名换成现在的选项，只做映射，不动用户关掉的开关 */

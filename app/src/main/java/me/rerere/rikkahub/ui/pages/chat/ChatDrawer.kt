@@ -79,6 +79,7 @@ import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.hugeicons.stroke.Shirt01
 import me.rerere.hugeicons.stroke.Sorting01
 import me.rerere.hugeicons.stroke.Sparkles
 import me.rerere.hugeicons.stroke.Tick01
@@ -532,18 +533,6 @@ fun ChatDrawerContent(
 
                 DrawerAction(
                     icon = {
-                        Icon(HugeIcons.InLove, stringResource(R.string.favorite_page_title))
-                    },
-                    label = {
-                        Text(stringResource(R.string.favorite_page_title))
-                    },
-                    onClick = {
-                        navController.navigate(Screen.Favorite)
-                    },
-                )
-
-                DrawerAction(
-                    icon = {
                         Icon(HugeIcons.ChartColumn, stringResource(R.string.chat_drawer_stats))
                     },
                     label = {
@@ -555,6 +544,18 @@ fun ChatDrawerContent(
                 )
 
                 Spacer(Modifier.weight(1f))
+
+                // 主题以前藏在「设置 → 偏好设置 → 主题」二级页，改一次要翻三层；
+                // 提到抽屉底部，用衣服图标一眼找到
+                DrawerAction(
+                    icon = {
+                        Icon(HugeIcons.Shirt01, null)
+                    },
+                    label = { Text(stringResource(R.string.setting_page_preferences_theme)) },
+                    onClick = {
+                        navController.navigate(Screen.SettingPreferencesTheme)
+                    },
+                )
 
                 DrawerAction(
                     icon = {

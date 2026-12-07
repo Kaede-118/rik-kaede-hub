@@ -50,6 +50,8 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { ChatMessageAnnotationsRow } from "./chat-message-annotations";
 import { ChatMessageAvatarRow } from "./chat-message-avatar-row";
+import { ChatMessageEditedFiles, extractEditedFiles } from "./chat-message-edited-files";
+import { WorkspaceFileProvider } from "./workspace-file-preview";
 import { MessageParts } from "./message-part";
 
 interface ChatMessageProps {
@@ -67,6 +69,8 @@ interface ChatMessageProps {
   onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
   /** 会话累计到本条消息为止的总成本（元） */
   conversationCost?: number | null;
+  /** 该消息所属助手绑定的工作区；为空时不显示本轮改过的文件 */
+  workspaceId?: string | null;
 }
 
 function hasRenderablePart(part: UIMessagePart): boolean {
@@ -595,14 +599,6 @@ const ChatMessageNerdLineRow = React.memo(({
     }),
   });
 
-  if (messageCost !== null) {
-    chips.push({
-      key: "cost",
-      icon: <Coins className="size-3" />,
-      label: t("chat_message.cost_with_value", { value: formatCost(messageCost) }),
-    });
-  }
-
   if (stats.cacheHitRate !== null) {
     chips.push({
       key: "cache",
@@ -611,6 +607,15 @@ const ChatMessageNerdLineRow = React.memo(({
         cached: formatNumber(stats.totalUsage.cachedTokens),
         rate: stats.cacheHitRate,
       }),
+    });
+  }
+
+  // 成本放在命中率之后：读起来是「输入 → 输出 → 缓存命中 → 因此省下多少钱」
+  if (messageCost !== null) {
+    chips.push({
+      key: "cost",
+      icon: <Coins className="size-3" />,
+      label: t("chat_message.cost_with_value", { value: formatCost(messageCost) }),
     });
   }
 
@@ -878,8 +883,23 @@ export const ChatMessage = React.memo(({
   onFork,
   onToolApproval,
   conversationCost,
+  workspaceId,
 }: ChatMessageProps) => {
   const isUser = message.role === "USER";
+  const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
+  const editedFiles = React.useMemo(() => extractEditedFiles(message), [message.parts]);
+  // 思考块与正文分开渲染：思考和工具调用同属 thinking 区，一起放气泡外；
+  // 只有正文进气泡。r 和 tool 分开拆会让「思考步骤」和「工具调用」断成两块。
+  const reasoningParts = React.useMemo(
+    () => message.parts.filter((part) => part.type === "reasoning" || part.type === "tool"),
+    [message.parts],
+  );
+  const contentParts = React.useMemo(
+    () => message.parts.filter((part) => part.type !== "reasoning" && part.type !== "tool"),
+    [message.parts],
+  );
+  // 助手消息是否套气泡：跟手机端同一个开关，未配置时默认开启
+  const showAssistantBubble = !isUser && displaySetting?.showAssistantBubble !== false;
   const hasMessageContent = message.parts.some(hasRenderablePart);
   const showActions = isLastMessage ? !loading : hasMessageContent;
   const citationUrlMap = React.useMemo(() => buildCitationUrlMap(message.parts), [message.parts]);
@@ -898,11 +918,11 @@ export const ChatMessage = React.memo(({
 
   return (
     <div
-      className={cn("flex flex-col gap-4", isUser ? "items-end" : "items-start")}
+      className={cn("flex flex-col gap-2", isUser ? "items-end" : "items-start")}
       data-message-role={message.role.toLowerCase()}
       data-message-loading={loading || undefined}
     >
-      <div className="flex w-full flex-col gap-2">
+      <div className="flex w-full flex-col gap-1.5">
         <ChatMessageAvatarRow
           message={message}
           hasMessageContent={hasMessageContent}
@@ -911,22 +931,43 @@ export const ChatMessage = React.memo(({
           model={model}
         />
 
-        <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
-          <div
-            data-message-bubble
-            className={cn(
-              "flex flex-col gap-2 text-sm",
-              isUser ? "max-w-[85%] rounded-lg bg-muted px-4 py-3" : "w-full",
-            )}
-          >
-            <MessageParts
-              parts={message.parts}
-              loading={loading}
-              onToolApproval={onToolApproval}
-              onClickCitation={handleClickCitation}
-            />
-          </div>
-        </div>
+        <WorkspaceFileProvider workspaceId={workspaceId ?? null} files={editedFiles}>
+          {reasoningParts.length > 0 ? (
+            <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
+              <div className={cn(isUser || showAssistantBubble ? "max-w-[85%]" : "w-full")}>
+                <MessageParts
+                  parts={reasoningParts}
+                  loading={loading}
+                  onToolApproval={onToolApproval}
+                  onClickCitation={handleClickCitation}
+                />
+              </div>
+            </div>
+          ) : null}
+
+          {contentParts.length > 0 ? (
+            <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
+              <div
+                data-message-bubble
+                className={cn(
+                  "flex flex-col gap-2 text-sm",
+                  isUser
+                    ? "max-w-[85%] rounded-lg bg-muted px-3 py-2"
+                    : showAssistantBubble
+                      ? "max-w-[85%] rounded-lg bg-muted/60 px-3 py-2"
+                      : "w-full",
+                )}
+              >
+                <MessageParts
+                  parts={contentParts}
+                  loading={loading}
+                  onToolApproval={onToolApproval}
+                  onClickCitation={handleClickCitation}
+                />
+              </div>
+            </div>
+          ) : null}
+        </WorkspaceFileProvider>
       </div>
 
       {showActions && (
@@ -945,6 +986,8 @@ export const ChatMessage = React.memo(({
           />
         </div>
       )}
+
+      {!isUser ? <ChatMessageEditedFiles message={message} workspaceId={workspaceId} /> : null}
 
       <ChatMessageAnnotationsRow annotations={message.annotations} alignRight={isUser} />
 

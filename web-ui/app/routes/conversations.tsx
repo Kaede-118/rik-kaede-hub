@@ -27,6 +27,7 @@ import { useFolders } from "~/hooks/use-folders";
 import { useCurrentModel } from "~/hooks/use-current-model";
 import { estimatedCost, isCostConfigured } from "~/lib/cost";
 import { getAssistantDisplayName, getModelDisplayName } from "~/lib/display";
+import { playReplyFinishedSound } from "~/lib/sound";
 import { convertConversationToMarkdown, downloadMarkdown } from "~/lib/export-markdown";
 import { cn } from "~/lib/utils";
 import api, { sse } from "~/services/api";
@@ -278,6 +279,25 @@ function buildEditedParts(session: EditingSession, draftParts: UIMessagePart[]):
   return [...preservedParts, ...appendedAttachments];
 }
 
+/** 首字之前的等待文案；超过 10 秒补一句说明，但不假装知道精确阶段 */
+const WaitingForModelText = React.memo(() => {
+  const { t } = useTranslation("page");
+  const [seconds, setSeconds] = React.useState(0);
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <span className="self-center text-xs text-muted-foreground">
+      {seconds >= 10
+        ? t("conversations.waiting.response_slow", { seconds })
+        : t("conversations.waiting.response", { seconds })}
+    </span>
+  );
+});
+
 function applyNodeUpdate(
   conversation: ConversationDto,
   event: ConversationNodeUpdateEventDto,
@@ -322,6 +342,31 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     setDetailLoading(false);
   }, []);
 
+  /**
+   * 发送消息后本地先把 isGenerating 置 true。
+   *
+   * 服务端的 generation job 启动后会通过 SSE 推一次状态，但 POST 返回与首个 SSE
+   * 事件之间仍有空档；这段时间界面必须已经显示「等待模型响应」，否则用户会以为
+   * WebUI 卡住了。SSE 到达后以服务端状态为准。
+   */
+  // 发送/编辑后本地先进入生成态，但服务端 SSE 可能还推一次旧的 isGenerating=false。
+  // 用这个标记把那次旧状态挡掉：否则界面会「生成中 → 空闲 → 生成中」闪一下，
+  // 而中间那次 true→false 会被完成音效逻辑当成真正生成结束。
+  const [optimisticGenerating, setOptimisticGenerating] = React.useState(false);
+  const optimisticGeneratingRef = React.useRef(false);
+
+  const clearOptimisticGenerating = React.useCallback(() => {
+    if (!optimisticGeneratingRef.current) return;
+    optimisticGeneratingRef.current = false;
+    setOptimisticGenerating(false);
+  }, []);
+
+  const markGenerating = React.useCallback(() => {
+    optimisticGeneratingRef.current = true;
+    setOptimisticGenerating(true);
+    setDetail((prev) => (prev ? { ...prev, isGenerating: true } : prev));
+  }, []);
+
   React.useEffect(() => {
     if (!activeId) {
       resetDetail();
@@ -364,6 +409,11 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
 
           if (event === "snapshot" && data.type === "snapshot") {
             useAppStore.getState().setClockOffset(data.serverTime);
+            // 服务端确认已经在生成后，乐观标记就可以撤了
+            if (data.conversation.isGenerating) {
+              optimisticGeneratingRef.current = false;
+              setOptimisticGenerating(false);
+            }
             setDetail(data.conversation);
             updateSummary(toConversationSummaryUpdate(data.conversation));
             setDetailError(null);
@@ -374,6 +424,10 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
           if (event !== "node_update" || data.type !== "node_update") return;
 
           useAppStore.getState().setClockOffset(data.serverTime);
+          if (data.isGenerating) {
+            optimisticGeneratingRef.current = false;
+            setOptimisticGenerating(false);
+          }
           setDetail((prev) => {
             if (!prev) return prev;
             const next = applyNodeUpdate(prev, data);
@@ -400,6 +454,25 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     };
   }, [activeId, resetDetail, t, updateSummary]);
 
+  // 一轮回复完成时播放提示音。用 ref 记住上一条生成状态：
+  // - 初次打开一个已经生成完的对话（本来就是 false）不会误响
+  // - 切换对话时 id 变了，也不会触发
+  const lastGeneratingRef = React.useRef<{ id: string | null; generating: boolean }>({
+    id: null,
+    generating: false,
+  });
+  const detailId = detail?.id ?? null;
+  // 乐观标记也算「生成中」：编辑/发送后服务端可能先推一次旧的空闲状态，
+  // 不能让它触发完成音效，也不能让省略号闪一下
+  const detailGenerating = (detail?.isGenerating ?? false) || optimisticGenerating;
+  React.useEffect(() => {
+    const previous = lastGeneratingRef.current;
+    if (previous.id === detailId && previous.generating && !detailGenerating) {
+      playReplyFinishedSound();
+    }
+    lastGeneratingRef.current = { id: detailId, generating: detailGenerating };
+  }, [detailId, detailGenerating]);
+
   const selectedNodeMessages = React.useMemo<SelectedNodeMessage[]>(() => {
     if (!detail) return [];
     return detail.messages.map((node) => ({
@@ -414,6 +487,8 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     detailError,
     selectedNodeMessages,
     resetDetail,
+    markGenerating,
+    optimisticGenerating,
   };
 }
 
@@ -580,12 +655,36 @@ const ConversationTimeline = React.memo(
     ) => Promise<void>;
   }) => {
     const { t } = useTranslation("page");
+    // 首字之前：可能在排队，也可能在 prefill，客户端分不出精确阶段，
+    // 但界面必须显示「已发出、正在等模型」，不能只转一个圈。
+    // 判断依据是本轮（最后一条用户消息之后）有没有助手内容——刚发出时最后一条
+    // 就是用户消息，它自己当然有文本，不能拿它当「已经出字」。
+    const hasPartContent = (parts: MessageDto["parts"] | undefined) =>
+      parts?.some((part) => {
+        if (part.type === "text") return part.text.trim().length > 0;
+        if (part.type === "reasoning") return part.reasoning.trim().length > 0;
+        return part.type === "tool";
+      }) ?? false;
+    const lastUserIndex = selectedNodeMessages
+      .map(({ message }) => message.role)
+      .lastIndexOf("USER");
+    const thisRoundMessages =
+      lastUserIndex >= 0 ? selectedNodeMessages.slice(lastUserIndex + 1) : selectedNodeMessages;
+    const hasAssistantContent = thisRoundMessages.some(
+      ({ message }) => message.role === "ASSISTANT" && hasPartContent(message.parts),
+    );
+    const awaitingFirstChunk = isGenerating && !hasAssistantContent;
     const canQuickJump =
       Boolean(activeId) && !detailLoading && !detailError && selectedNodeMessages.length > 1;
     const assistant = React.useMemo(() => {
       if (!settings || !conversationAssistantId) return null;
       return settings.assistants.find((item) => item.id === conversationAssistantId) ?? null;
     }, [conversationAssistantId, settings]);
+    // 助手上绑定的工作区：本轮改过的文件卡片要靠它拼 /api/workspaces/{id}/file
+    const assistantWorkspaceId = React.useMemo(() => {
+      const raw = (assistant as { workspaceId?: unknown } | null)?.workspaceId;
+      return typeof raw === "string" && raw.length > 0 ? raw : null;
+    }, [assistant]);
     const modelById = React.useMemo(() => {
       const map = new Map<string, ProviderModel>();
       if (!settings) return map;
@@ -671,13 +770,15 @@ const ConversationTimeline = React.memo(
                     onSelectBranch={onSelectBranch}
                     onToolApproval={onToolApproval}
                     conversationCost={cumulativeCostById.get(message.id) ?? null}
+                    workspaceId={assistantWorkspaceId}
                   />
                 </div>
               );
             })}
           {!detailLoading && !detailError && activeId && isGenerating && (
-            <div className="flex items-start py-2">
+            <div className="flex items-start gap-2 py-2">
               <TypingIndicator className="px-1 py-2" />
+              {awaitingFirstChunk && <WaitingForModelText />}
             </div>
           )}
         </ConversationContent>
@@ -756,8 +857,15 @@ function ConversationsPageInner() {
   const [homeDraftId, setHomeDraftId] = React.useState(() => createHomeDraftId());
   const [editingSession, setEditingSession] = React.useState<EditingSession | null>(null);
 
-  const { detail, detailLoading, detailError, selectedNodeMessages, resetDetail } =
-    useConversationDetail(activeId, updateConversationSummary);
+  const {
+    detail,
+    detailLoading,
+    detailError,
+    selectedNodeMessages,
+    resetDetail,
+    markGenerating,
+    optimisticGenerating,
+  } = useConversationDetail(activeId, updateConversationSummary);
   const { currentModel, currentProvider } = useCurrentModel(detail);
 
   const {
@@ -886,8 +994,15 @@ function ConversationsPageInner() {
   );
 
   const handleStartEdit = React.useCallback(
-    (message: MessageDto) => {
+    async (message: MessageDto) => {
       if (!activeId || (message.role !== "USER" && message.role !== "ASSISTANT")) return;
+
+      // 说错话要马上改：先停掉正在生成的回复，避免编辑完又被旧回复盖掉
+      if (detail?.isGenerating) {
+        await api
+          .post<{ status: string }>(`conversations/${activeId}/stop`)
+          .catch(() => undefined);
+      }
 
       const draft = toEditDraft(message);
       if (!draft) return;
@@ -899,7 +1014,7 @@ function ConversationsPageInner() {
       });
       replaceDraft(draft.text, draft.attachments);
     },
-    [activeId, replaceDraft],
+    [activeId, detail?.isGenerating, replaceDraft],
   );
 
   const handleCancelEdit = React.useCallback(() => {
@@ -918,6 +1033,8 @@ function ConversationsPageInner() {
   );
 
   const handleSend = React.useCallback(async () => {
+    // 发送即进入等待态，不等 SSE 首包，避免这段空档里界面毫无反应
+    markGenerating();
     if (!editingSession) {
       await handleSubmit();
       return;
@@ -937,7 +1054,7 @@ function ConversationsPageInner() {
 
     setEditingSession(null);
     clearCurrentDraft();
-  }, [activeId, clearCurrentDraft, editingSession, getCurrentSubmitParts, handleSubmit]);
+  }, [activeId, clearCurrentDraft, editingSession, getCurrentSubmitParts, handleSubmit, markGenerating]);
 
   const handleTogglePinConversation = React.useCallback(
     async (conversationId: string) => {
@@ -1078,7 +1195,7 @@ function ConversationsPageInner() {
             detailLoading={detailLoading}
             detailError={detailError}
             selectedNodeMessages={selectedNodeMessages}
-            isGenerating={detail?.isGenerating ?? false}
+            isGenerating={(detail?.isGenerating ?? false) || optimisticGenerating}
             settings={settings}
             conversationAssistantId={detail?.assistantId ?? null}
             onEdit={handleStartEdit}
@@ -1107,7 +1224,7 @@ function ConversationsPageInner() {
           attachments={inputAttachments}
           conversation={detail}
           ready={draftKey !== null}
-          isGenerating={detail?.isGenerating ?? false}
+          isGenerating={(detail?.isGenerating ?? false) || optimisticGenerating}
           disabled={detailLoading || Boolean(detailError)}
           onValueChange={handleInputTextChange}
           onAddParts={handleAddInputParts}

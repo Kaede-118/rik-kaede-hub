@@ -234,7 +234,9 @@ function ChatInputInner({
   const isEmpty = value.trim().length === 0 && attachments.length === 0;
 
   const canStop = ready && Boolean(onStop) && isGenerating && !disabled;
-  const canSend = ready && !isGenerating && !disabled && !isEmpty;
+  // 生成中也允许发送：后端 sendMessage 会把它放进消息队列，当前回复结束后自动派发，
+  // 这才是手机端早就有、Web 端一直缺的「排队」入口
+  const canSend = ready && !disabled && !isEmpty;
   const canUpload =
     ready && !disabled && !isGenerating && !uploading && !submitting;
   const canSwitchModel =
@@ -314,13 +316,13 @@ function ChatInputInner({
     setError(null);
 
     try {
-      if (canStop) {
-        await onStop?.();
-        return;
-      }
-
+      // 有内容就发送（生成中即入队）；没有内容才把这次点击当成「停止」
       if (canSend) {
         await onSend();
+        return;
+      }
+      if (canStop) {
+        await onStop?.();
       }
     } catch (submitError) {
       const message =
@@ -718,25 +720,32 @@ function ChatInputInner({
                 conversation={conversation}
               />
               <ReasoningPickerButton disabled={!canSwitchModel} conversation={conversation} />
+              {isGenerating && (
+                <Button
+                  aria-label="停止生成"
+                  title="停止生成"
+                  onClick={() => {
+                    void onStop?.();
+                  }}
+                  disabled={submitting}
+                  size="icon"
+                  className="size-9 shrink-0 rounded-full bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                >
+                  <Square className="size-4" />
+                </Button>
+              )}
               <Button
-                aria-label={canStop ? "停止生成" : "发送消息"}
+                aria-label="发送消息"
                 title={sendHint}
                 onClick={() => {
                   void handlePrimaryAction();
                 }}
-                disabled={actionDisabled}
+                disabled={!canSend || submitting || uploading}
                 size="icon"
-                className={cn(
-                  "size-9 shrink-0 rounded-full",
-                  isGenerating && !submitting
-                    ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    : "bg-primary text-primary-foreground hover:bg-primary/90",
-                )}
+                className="size-9 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-40"
               >
                 {submitting || uploading ? (
                   <LoaderCircle className="size-4 animate-spin" />
-                ) : isGenerating ? (
-                  <Square className="size-4" />
                 ) : (
                   <ArrowUp className="size-4" />
                 )}

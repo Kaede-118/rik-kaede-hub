@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.GenerationType
 import me.rerere.rikkahub.service.ChatService
 import org.koin.compose.koinInject
@@ -424,7 +425,8 @@ private fun ChatListNormal(
                     bottom = 32.dp + innerPadding.calculateBottomPadding(),
                 ),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                // 消息之间收紧到 6dp：QQ 那种一屏能多看几条的密度
+            verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxSize()
                     .then(
@@ -539,6 +541,29 @@ private fun ChatListNormal(
 
             if (loading) {
                 item(LoadingIndicatorKey) {
+                    // 首字之前没有任何可见内容：此时既可能是在排队，也可能在 prefill，
+                    // 客户端分不出来，但至少要告诉用户「请求已经发出、还在等模型」，
+                    // 而不是只转一个圈让人怀疑是不是卡死了。
+                    // 只看本轮（最后一条用户消息之后）有没有助手内容：刚发出时最后一条
+                    // 就是用户消息，拿它判断会误以为「已经出字」而不显示等待文案
+                    val currentMessages = conversation.currentMessages
+                    val lastUserIndex = currentMessages.indexOfLast { it.role == MessageRole.USER }
+                    val thisRound = if (lastUserIndex >= 0) {
+                        currentMessages.drop(lastUserIndex + 1)
+                    } else {
+                        currentMessages
+                    }
+                    val hasAssistantContent = thisRound.any { message ->
+                        message.role == MessageRole.ASSISTANT && message.parts.any { part ->
+                            when (part) {
+                                is UIMessagePart.Text -> part.text.isNotBlank()
+                                is UIMessagePart.Reasoning -> part.reasoning.isNotBlank()
+                                is UIMessagePart.Tool -> true
+                                else -> false
+                            }
+                        }
+                    }
+                    val awaitingFirstChunk = processingStatus == null && !hasAssistantContent
                     Row(
                         modifier = Modifier.padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -547,14 +572,27 @@ private fun ChatListNormal(
                         ContainedLoadingIndicator(
                             modifier = Modifier.size(28.dp)
                         )
-                        AnimatedVisibility(
-                            visible = processingStatus != null,
-                        ) {
-                            Text(
-                                text = processingStatus ?: "",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        // 连接服务器和等待模型响应是两个阶段，都要带计时
+                        val connectingLabel = stringResource(R.string.chat_phase_connecting)
+                        val waitingLabel = stringResource(R.string.chat_phase_waiting_response)
+                        val phaseLabel = processingStatus?.takeIf {
+                            it == connectingLabel || it == waitingLabel
+                        }
+                        if (phaseLabel != null) {
+                            WaitingPhaseText(prefix = phaseLabel)
+                        } else {
+                            AnimatedVisibility(
+                                visible = processingStatus != null,
+                            ) {
+                                Text(
+                                    text = processingStatus ?: "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (awaitingFirstChunk) {
+                                WaitingForModelText()
+                            }
                         }
                     }
                 }
@@ -1044,4 +1082,48 @@ private fun BoxScope.MessageJumper(
             }
         }
     }
+}
+
+/**
+ * 等待模型首字期间的状态文案。
+ *
+ * 只承诺客户端确实知道的事：请求已经发出、正在等模型。
+ * 超过 10 秒后追加提示，说明这可能是排队或长上下文 prefill，
+ * 但这只是解释，不是精确阶段判断（HTTP 层拿不到这种粒度）。
+ */
+@Composable
+private fun WaitingForModelText(modifier: Modifier = Modifier) {
+    WaitingPhaseText(
+        prefix = stringResource(R.string.chat_phase_waiting_response),
+        modifier = modifier,
+    )
+}
+
+/** 阶段文案 + 已等待秒数；超过 10 秒补一句解释，但不假装知道精确阶段 */
+@Composable
+private fun WaitingPhaseText(prefix: String, modifier: Modifier = Modifier) {
+    var seconds by remember(prefix) { mutableStateOf(0) }
+    LaunchedEffect(prefix) {
+        while (true) {
+            delay(1000)
+            seconds++
+        }
+    }
+    val slowHint = stringResource(R.string.chat_waiting_slow_hint)
+    Text(
+        text = buildString {
+            append(prefix)
+            append(" · ")
+            append(seconds)
+            append("s")
+            if (seconds >= 10) {
+                append("（")
+                append(slowHint)
+                append("）")
+            }
+        },
+        modifier = modifier,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

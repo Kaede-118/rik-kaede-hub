@@ -7,12 +7,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -30,6 +37,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -45,6 +54,7 @@ import me.rerere.hugeicons.stroke.Share08
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.ui.components.richtext.MarkdownBlock
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.compose.koinInject
 import java.io.File
@@ -75,6 +85,11 @@ internal fun EditedFilesList(
 
     var selectedPath by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf(false) }
+    // 应用内预览：路径非空时弹全屏对话框，内容按 Markdown 渲染
+    var previewPath by remember { mutableStateOf<String?>(null) }
+    var previewContent by remember { mutableStateOf<String?>(null) }
+    var previewLoading by remember { mutableStateOf(false) }
+    var previewError by remember { mutableStateOf<String?>(null) }
     val visibleFiles = if (expanded) editedFiles else editedFiles.take(DEFAULT_VISIBLE_COUNT)
     val hasMore = editedFiles.size > DEFAULT_VISIBLE_COUNT
 
@@ -148,6 +163,50 @@ internal fun EditedFilesList(
                 Card(
                     onClick = {
                         val p = selectedPath ?: return@Card
+                        selectedPath = null
+                        previewPath = p
+                        previewContent = null
+                        previewError = null
+                        previewLoading = true
+                        scope.launch {
+                            // 用 Rootfs 路径直接取内容：/workspace 等挂载点由仓库层解析成宿主机文件
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val buffer = java.io.ByteArrayOutputStream()
+                                    workspaceRepository.exportRootfsFile(workspaceId, p, buffer)
+                                    buffer.toByteArray().toString(Charsets.UTF_8)
+                                }
+                            }.onSuccess { content ->
+                                previewContent = content
+                            }.onFailure { error ->
+                                previewError = error.message
+                            }
+                            previewLoading = false
+                        }
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.File02,
+                            contentDescription = null,
+                            modifier = Modifier.padding(4.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_message_edited_file_preview),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+                Card(
+                    onClick = {
+                        val p = selectedPath ?: return@Card
                         exportLauncher.launch(p.substringAfterLast('/'))
                     },
                     shape = MaterialTheme.shapes.medium,
@@ -214,6 +273,62 @@ internal fun EditedFilesList(
                             text = stringResource(R.string.common_share),
                             style = MaterialTheme.typography.titleMedium,
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    // 应用内预览：按 Markdown 渲染，支持滚动；图片等二进制内容会显示成乱码，
+    // 这类文件请走「导出/分享」用系统程序打开
+    previewPath?.let { path ->
+        Dialog(
+            onDismissRequest = { previewPath = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .heightIn(max = 620.dp),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = path.substringAfterLast('/'),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { previewPath = null }) {
+                            Text(stringResource(R.string.common_close))
+                        }
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        when {
+                            previewLoading -> Text(
+                                text = stringResource(R.string.chat_message_edited_file_loading),
+                            )
+                            previewError != null -> Text(
+                                text = stringResource(R.string.chat_message_edited_file_read_failed),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            else -> MarkdownBlock(
+                                content = previewContent.orEmpty(),
+                                messageKey = "edited-file-preview-$path",
+                            )
+                        }
                     }
                 }
             }

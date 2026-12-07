@@ -2,6 +2,8 @@ package me.rerere.rikkahub.data.model
 
 import me.rerere.ai.core.TokenUsage
 import me.rerere.rikkahub.data.datastore.CostSetting
+import me.rerere.rikkahub.data.datastore.ModelPrice
+import me.rerere.rikkahub.data.datastore.Settings
 import java.util.Locale
 
 /**
@@ -45,6 +47,46 @@ fun estimateCostFromTokens(
         cachedTokens = cached,
         totalTokens = prompt + completion,
     ).estimatedCost(setting)
+}
+
+/**
+ * 按模型单价估算一段聚合用量的成本（元）。
+ *
+ * 输入参数是统计页的聚合值（Long），与 [estimatedCost] 口径一致：
+ * 命中缓存的部分走缓存单价，其余输入走输入单价，输出走输出单价。
+ */
+fun estimatedCostOf(
+    price: ModelPrice,
+    promptTokens: Long,
+    cachedTokens: Long,
+    completionTokens: Long,
+): Double {
+    val cached = cachedTokens.coerceAtLeast(0)
+    val input = (promptTokens - cached).coerceAtLeast(0)
+    val output = completionTokens.coerceAtLeast(0)
+    return (
+        cached * price.cachePricePerMillion +
+            input * price.inputPricePerMillion +
+            output * price.outputPricePerMillion
+        ) / 1_000_000.0
+}
+
+/**
+ * 解析一条用量记录实际适用的单价。
+ *
+ * 顺序：模型 UUID → 模型 API 名称 → 全局 [CostSetting]；都没有配置时返回 null，
+ * 统计页据此显示「未配置单价」而不是当成 0 元。
+ */
+fun resolveModelPrice(
+    settings: Settings,
+    modelId: String?,
+    modelName: String?,
+): ModelPrice? {
+    val byId = modelId?.takeIf { it.isNotBlank() }?.let { settings.modelPrices[it] }
+    val byName = modelName?.takeIf { it.isNotBlank() }?.let { settings.modelPrices[it] }
+    val specific = (byId ?: byName)?.takeIf { it.isConfigured }
+    if (specific != null) return specific
+    return ModelPrice.from(settings.costSetting).takeIf { it.isConfigured }
 }
 
 /** 成本的显示格式：人民币符号，按数量级自适应小数位 */
