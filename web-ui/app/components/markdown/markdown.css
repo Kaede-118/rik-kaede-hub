@@ -231,18 +231,19 @@
   @apply inline-flex items-center justify-center rounded-full bg-primary/15 px-1.5 py-1 text-[10px] leading-none font-mono text-primary no-underline cursor-pointer hover:bg-primary/25 transition-colors;
 }
 
-/* ── 流式正文（不解析 Markdown，纯文本按行渲染） ── */
+/* ── 流式正文（不解析 Markdown，只有两个文本节点） ── */
 .streaming-text {
   @apply whitespace-pre-wrap break-words;
 }
 
-/* 空行也要占位，否则文字会在行间跳动 */
-.streaming-text > div {
-  min-height: 1.6em;
+/* 已完成的行：正常显示。用 pre-wrap 让换行直接生效，不需要逐个 div */
+.streaming-text__settled {
+  white-space: pre-wrap;
 }
 
 /* 最后一行还没写完：压暗 + 轻微模糊，换行后自动恢复清晰 */
 .streaming-text__tail {
+  white-space: pre-wrap;
   opacity: 0.55;
   filter: blur(0.35px);
   transition: opacity 140ms ease-out, filter 140ms ease-out;

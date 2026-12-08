@@ -309,6 +309,63 @@ const MarkdownBlockView = React.memo(
   (prev, next) => prev.block === next.block && prev.isAnimating === next.isAnimating,
 );
 
+/**
+ * 分块渲染外壳。
+ *
+ * 尾块在流式期间是纯文本（零解析）；生成结束后也不立刻转 Markdown ——
+ * 那一次整块解析要吃掉一两秒，用户会看到「写完了但画面卡住」。
+ * 先让纯文本稳稳显示，等浏览器空闲（或最多 1.2s）再换成排版好的内容。
+ */
+function BlocksRenderer({
+  blocks,
+  lastIndex,
+  isAnimating,
+  renderBlock,
+  renderTail,
+}: {
+  blocks: string[];
+  lastIndex: number;
+  isAnimating: boolean;
+  renderBlock: (block: string, index: number) => React.ReactNode;
+  renderTail: (block: string, index: number) => React.ReactNode;
+}) {
+  const [settled, setSettled] = React.useState(false);
+
+  React.useEffect(() => {
+    if (isAnimating) {
+      setSettled(false);
+      return;
+    }
+    const schedule = (callback: () => void) => {
+      if (typeof window.requestIdleCallback === "function") {
+        return window.requestIdleCallback(callback, { timeout: 1200 });
+      }
+      return window.setTimeout(callback, 300);
+    };
+    const cancel = (id: number) => {
+      if (typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(id);
+      } else {
+        window.clearTimeout(id);
+      }
+    };
+    const id = schedule(() => setSettled(true));
+    return () => cancel(id);
+  }, [isAnimating]);
+
+  const tailAsPlainText = isAnimating || !settled;
+
+  return (
+    <>
+      {blocks.map((block, index) =>
+        index === lastIndex && tailAsPlainText
+          ? renderTail(block, index)
+          : renderBlock(block, index),
+      )}
+    </>
+  );
+}
+
 export default function Markdown(props: MarkdownProps) {
   // 流式与完成后都分块：流式时前面的块不重解析，完成后也逐块增量渲染
   const blocks = React.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
@@ -317,17 +374,16 @@ export default function Markdown(props: MarkdownProps) {
   if (blocks.length >= 3) {
     const lastIndex = blocks.length - 1;
     return (
-      <>
-        {blocks.map((block, index) =>
-          // 正在增长的最后一块走纯文本：它每帧都在变，反复做 Markdown 解析
-          // 是长回复卡顿的主因；前面已完成的块解析一次后由 memo 复用
-          index === lastIndex && props.isAnimating ? (
-            <StreamingPlainText key={index} text={block} />
-          ) : (
-            <MarkdownBlockView key={index} {...props} block={block} isAnimating={false} />
-          ),
+      <BlocksRenderer
+        key={props.content.length === 0 ? "empty" : "blocks"}
+        blocks={blocks}
+        lastIndex={lastIndex}
+        isAnimating={Boolean(props.isAnimating)}
+        renderBlock={(block, index) => (
+          <MarkdownBlockView key={index} {...props} block={block} isAnimating={false} />
         )}
-      </>
+        renderTail={(block, index) => <StreamingPlainText key={index} text={block} />}
+      />
     );
   }
 
