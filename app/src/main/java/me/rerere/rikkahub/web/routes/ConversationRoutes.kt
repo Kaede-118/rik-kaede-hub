@@ -11,8 +11,12 @@ import io.ktor.server.routing.route
 import io.ktor.server.sse.heartbeat
 import io.ktor.server.sse.sse
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
@@ -484,28 +488,50 @@ fun Route.conversationRoutes(
 
             try {
                 var sequence = 0L
-                var previousDto: ConversationDto? = null
+                var previousConversation: me.rerere.rikkahub.data.model.Conversation? = null
 
                 val knownErrorIds = chatService.errors.value.map { it.id }.toMutableSet()
 
-                // 队列也参与合并：生成中发消息时 Web 端要能立刻看到「已排队 / 已插入本轮」
-                val conversationEvents = combine(
-                    chatService.getConversationFlow(uuid),
+                // 低频元信息（生成中标志、消息队列）单独保存为最新值。
+                //
+                // 不能和会话流一起塞进 combine：combine 在同一调度周期内只会用各源的
+                // 最新值组合**一次**，而生成时会话每秒变上百次，中间那些就被吞掉了。
+                // 这才是 Web 端「一条回复只推两三次」的根因。
+                val metaState = combine(
                     chatService
                         .getGenerationJobStateFlow(uuid)
                         .map { it != null }
                         .distinctUntilChanged(),
                     chatService.getMessageQueueFlow(uuid),
-                ) { conversation, isGenerating, queue ->
-                    val (queued, steering) = queue.toQueuedDtos()
+                ) { isGenerating, queue -> isGenerating to queue }
+                    .stateIn(this, SharingStarted.Eagerly, false to MessageQueueState())
+
+                // 订阅**事件流**而不是状态流：
+                // state 是 StateFlow，订阅方稍慢就只拿最新值，中间几十次更新会被跳过，
+                // 转发出去就是「一条回复只推两三次、整段蹦出来」。
+                val conversationEvents = chatService.getConversationEventsFlow(uuid).map { conversation ->
+                    val (isGenerating, queue) = metaState.value
                     ConversationStreamPayload.Conversation(
-                        conversation.toDto(
-                            isGenerating = isGenerating,
-                            queuedMessages = queued,
-                            steeringMessages = steering,
-                        )
+                        conversation = conversation,
+                        isGenerating = isGenerating,
+                        queue = queue,
                     )
                 }
+
+                // 生成结束 / 队列变化时补发一帧。
+                //
+                // isGenerating 不在会话对象里：生成一结束会话就不再变化，
+                // 只订阅会话事件流的话前端永远收不到 isGenerating=false，
+                // 于是一直停在「生成中」，转圈不消失。
+                val metaChangedEvents = metaState.drop(1).map { (isGenerating, queue) ->
+                    ConversationStreamPayload.Conversation(
+                        conversation = chatService.getConversationFlow(uuid).value,
+                        isGenerating = isGenerating,
+                        queue = queue,
+                    )
+                }
+
+                val allConversationEvents = merge(conversationEvents, metaChangedEvents)
 
                 val errorEvents = chatService.errors.map { errors ->
                     errors
@@ -520,26 +546,42 @@ fun Route.conversationRoutes(
                     ConversationStreamPayload.BatchErrors(events)
                 }
 
-                merge(conversationEvents, errorEvents).collect { payload ->
+                // 发送与合流解耦：collect 里只投递，真正写 SSE 由独立协程消费。
+                // 否则 send 一慢，combine 上游的 StateFlow 会把中间值合并掉，
+                // 表现就是「一条回复只推了两三次、整段蹦出来」。
+                val outbox = kotlinx.coroutines.channels.Channel<ConversationStreamPayload>(
+                    kotlinx.coroutines.channels.Channel.UNLIMITED
+                )
+                val sender = launch {
+                    for (payload in outbox) {
                     when (payload) {
                         is ConversationStreamPayload.Conversation -> {
                             sequence += 1
-                            val currentDto = payload.value
-                            val nodeDiff = previousDto?.singleNodeDiffOrNull(currentDto)
+                            val current = payload.conversation
+                            val nodeDiff = previousConversation?.singleNodeDiffOrNull(current)
                             if (nodeDiff != null) {
+                                // 只转变化的那一个节点（几 KB），不再全量 toDto()
+                                val nodeDto = nodeDiff.node.toDto()
                                 val json = JsonInstant.encodeToString(
                                     ConversationNodeUpdateEvent(
                                         seq = sequence,
-                                        conversationId = currentDto.id,
-                                        nodeId = nodeDiff.node.id,
+                                        conversationId = current.id.toString(),
+                                        nodeId = nodeDto.id,
                                         nodeIndex = nodeDiff.nodeIndex,
-                                        node = nodeDiff.node,
-                                        updateAt = currentDto.updateAt,
-                                        isGenerating = currentDto.isGenerating
+                                        node = nodeDto,
+                                        updateAt = current.updateAt.toEpochMilli(),
+                                        isGenerating = payload.isGenerating
                                     )
                                 )
                                 send(data = json, event = "node_update")
                             } else {
+                                // 兜底：转不了单节点 diff 才整份下发（行为与改动前一致）
+                                val (queued, steering) = payload.queue.toQueuedDtos()
+                                val currentDto = current.toDto(
+                                    isGenerating = payload.isGenerating,
+                                    queuedMessages = queued,
+                                    steeringMessages = steering,
+                                )
                                 val json = JsonInstant.encodeToString(
                                     ConversationSnapshotEvent(
                                         seq = sequence,
@@ -548,7 +590,7 @@ fun Route.conversationRoutes(
                                 )
                                 send(data = json, event = "snapshot")
                             }
-                            previousDto = currentDto
+                            previousConversation = current
                         }
 
                         is ConversationStreamPayload.BatchErrors -> {
@@ -560,6 +602,16 @@ fun Route.conversationRoutes(
                             }
                         }
                     }
+                    }
+                }
+
+                try {
+                    merge(allConversationEvents, errorEvents).collect { payload ->
+                        outbox.send(payload)
+                    }
+                } finally {
+                    outbox.close()
+                    sender.join()
                 }
             } finally {
                 chatService.removeConversationReference(uuid)
@@ -569,7 +621,11 @@ fun Route.conversationRoutes(
 }
 
 private sealed interface ConversationStreamPayload {
-    data class Conversation(val value: ConversationDto) : ConversationStreamPayload
+    data class Conversation(
+        val conversation: me.rerere.rikkahub.data.model.Conversation,
+        val isGenerating: Boolean,
+        val queue: me.rerere.rikkahub.service.MessageQueueState,
+    ) : ConversationStreamPayload
     data class BatchErrors(val messages: List<String>) : ConversationStreamPayload
 }
 

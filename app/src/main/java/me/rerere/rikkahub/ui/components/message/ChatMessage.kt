@@ -684,12 +684,16 @@ private fun MessageToolsSummary(
     val settings = LocalSettings.current
     val isReasoningOnlyBlock = steps.fastAll { it is ThinkingStep.ReasoningStep }
     ChainOfThought(
-        modifier = Modifier.animateContentSize(),
+        // 只有「单思考块」固定占正文一半宽：它的秒数每 50ms 刷新一次，
+        // 自适应宽度会跟着「思考了 1 秒 / 2 秒」来回抽，边缘左右跳。
+        // 多步骤/工具块保持原来的自适应行为。
+        modifier = Modifier
+            .animateContentSize()
+            .then(if (singleReasoning) Modifier.fillMaxWidth(0.5f) else Modifier),
         steps = steps,
         summaryText = if (singleReasoning) null else summary,
         initiallyExpanded = startExpanded,
-        // 折叠时按内容自适应宽度（只占「思考了 xx 秒」那么宽），展开后再铺满
-        collapsedAdaptiveWidth = true,
+        collapsedAdaptiveWidth = !singleReasoning,
         cardColors = CardDefaults.cardColors(
             containerColor = customBubbleColor(
                 custom = settings.displaySetting.thinkingBubbleColor,

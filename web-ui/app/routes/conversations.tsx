@@ -52,7 +52,7 @@ import {
   type Settings,
   type UIMessagePart,
 } from "~/types";
-import { MessageSquare } from "lucide-react";
+import { ChevronUp, Loader2, MessageSquare } from "lucide-react";
 import Logo from "~/components/logo";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { useTranslation } from "react-i18next";
@@ -321,7 +321,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
   // 每个 token 重新渲染，Markdown 再解析一遍，看起来就「每秒挤出十个字」。
   // 这里先攒起来合并应用：单次渲染的成本不随频率变，但更新越密、总占用越高，
   // 帧率就越不稳。200ms 是在「文字仍连贯」和「主线程不被压满」之间取的档。
-  const FLUSH_INTERVAL_MS = 400;
+  const FLUSH_INTERVAL_MS = 50;
   const pendingUpdatesRef = React.useRef<Array<Parameters<typeof applyNodeUpdate>[1]>>([]);
   const flushTimerRef = React.useRef<number | null>(null);
   const flushNodeUpdates = React.useCallback(() => {
@@ -748,6 +748,25 @@ const ConversationTimeline = React.memo(
       setVisibleStart(null);
     }, [activeId]);
 
+    // 手动加载更早消息：IntersectionObserver 在快速滚动/短列表时经常不触发，
+    // 给一个显式入口；useTransition 让这 40 条的渲染不阻塞输入，
+    // isPending 期间按钮上转圈，用户能看到反馈。
+    const [isLoadingEarlier, startLoadingEarlier] = React.useTransition();
+    const loadEarlier = React.useCallback(() => {
+      const scroller = scrollContext?.ref.current;
+      const beforeHeight = scroller?.scrollHeight ?? 0;
+      const beforeTop = scroller?.scrollTop ?? 0;
+      startLoadingEarlier(() => {
+        setVisibleStart(Math.max(0, windowStart - LOAD_STEP));
+      });
+      // 渲染完再补偿滚动，否则视图会往上跳
+      if (scroller) {
+        requestAnimationFrame(() => {
+          scroller.scrollTop = beforeTop + (scroller.scrollHeight - beforeHeight);
+        });
+      }
+    }, [windowStart, scrollContext]);
+
     // 顶部哨兵进入视野就补一段更早的消息，并补偿滚动位置避免视图跳动
     React.useEffect(() => {
       const sentinel = sentinelRef.current;
@@ -843,9 +862,23 @@ const ConversationTimeline = React.memo(
             />
           )}
           {!detailLoading && !detailError && activeId && windowStart > 0 && (
-            // 哨兵：滚到顶部时自动补一段更早的消息
-            <div ref={sentinelRef} className="py-2 text-center text-xs text-muted-foreground">
-              向上滚动查看更早的消息
+            // 哨兵 + 手动按钮：滚到顶部仍会自动补，但不灵敏时可以直接点
+            <div ref={sentinelRef} className="flex justify-center py-3">
+              <button
+                type="button"
+                onClick={loadEarlier}
+                disabled={isLoadingEarlier}
+                className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+              >
+                {isLoadingEarlier ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <ChevronUp className="size-3.5" />
+                )}
+                {isLoadingEarlier
+                  ? "正在加载更早的消息…"
+                  : `加载更早的 ${Math.min(LOAD_STEP, windowStart)} 条消息`}
+              </button>
             </div>
           )}
           {!detailLoading &&

@@ -525,6 +525,16 @@ class ChatService(
     }
 
     /**
+     * 会话的逐条变化流（不合并）。
+     *
+     * Web 端 SSE 转发专用：`state` 是状态流，订阅慢就丢中间值，
+     * 转发出去会变成「一条回复只推两三次」。这条流逐条投递。
+     */
+    fun getConversationEventsFlow(conversationId: Uuid): kotlinx.coroutines.flow.SharedFlow<Conversation> {
+        return sessionManager.getOrCreate(conversationId).events
+    }
+
+    /**
      * 该对话当前是否有前台生成在跑。
      *
      * 给后台任务（主动消息）用的**只读**查询。它不创建 session、不注册

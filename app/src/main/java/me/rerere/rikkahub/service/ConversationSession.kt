@@ -5,8 +5,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +42,21 @@ class ConversationSession(
     // 会话状态
     private val _state = MutableStateFlow(initial)
     val state: StateFlow<Conversation> = _state.asStateFlow()
+
+    /**
+     * 逐条变化事件（不合并）。
+     *
+     * [state] 是状态流：订阅者慢一点就只拿到最新值，中间几十次流式更新会被跳过。
+     * 这对 UI 是正确语义（只要最新画面），但对「把增量转发给 Web 端」是灾难——
+     * 一条回复只会推两三次、整段蹦出来。所以另开一条事件流给转发用。
+     */
+    private val _events = MutableSharedFlow<Conversation>(
+        // replay = 1：新订阅者（SSE 刚连上）能立刻拿到当前状态做首帧
+        replay = 1,
+        extraBufferCapacity = 1024,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val events: SharedFlow<Conversation> = _events.asSharedFlow()
     private val initializationMutex = Mutex()
     private val metadataMutex = Mutex()
     @Volatile
@@ -69,6 +88,8 @@ class ConversationSession(
     fun updateConversation(conversation: Conversation) {
         require(conversation.id == id)
         _state.value = conversation
+        // 事件流：逐条投递，不做合并（订阅方是 Web SSE 转发）
+        _events.tryEmit(conversation)
         initialized = true
     }
 

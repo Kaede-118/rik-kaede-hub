@@ -47,6 +47,8 @@ function preProcessUncached(content: string): string {
   // 整个页面掉进错误边界。这里把 mermaid 围栏降级成普通代码块，图暂不渲染；
   // 需要看图时仍可走工作台的代码预览。
   content = content.replace(/\`\`\`mermaid\b/g, "\`\`\`text");
+  // 波浪号围栏同样是合法 Markdown，漏了它 mermaid 还会漏出来
+  content = content.replace(/~~~mermaid\b/g, "~~~text");
   // Find all code block positions
   const codeBlocks: { start: number; end: number }[] = [];
   let match;
@@ -353,7 +355,12 @@ function BlocksRenderer({
     return () => cancel(id);
   }, [isAnimating]);
 
-  const tailAsPlainText = isAnimating || !settled;
+  // 尾块用纯文本是为了避免每次 chunk 都重解析 Markdown；
+  // 但块一大，就会露出大片没有排版的纯文本（表格、引用都变成素字），
+  // 所以超过这个字数就老老实实走 Markdown —— 宁可多花点解析，也不要视觉断层。
+  const TAIL_PLAIN_TEXT_MAX = 240;
+  const tailAsPlainText =
+    (isAnimating || !settled) && (blocks[lastIndex]?.length ?? 0) <= TAIL_PLAIN_TEXT_MAX;
 
   return (
     <>
