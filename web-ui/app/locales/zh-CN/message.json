@@ -4,7 +4,7 @@
     "collapse_thinking": "收起思考过程",
     "expand_thinking_steps": "展开 {{count}} 条思考步骤",
     "deep_thinking": "深度思考",
-    "thinking_seconds": "思考了 {{seconds}} 秒"
+    "thinking_seconds": "思考 · {{seconds}} 秒"
   },
   "chat_message": {
     "copy_image": "图片",
@@ -38,6 +38,8 @@
     "step_count": "{{count}} 步",
     "total_prompt_tokens": "累计输入 {{value}} tokens",
     "usage_title": "用量",
+    "waiting_response": "等待模型响应",
+    "thinking_live": "思考中",
     "context": "上下文",
     "context_with_percent": "上下文 {{tokens}}（{{percent}}%）",
     "context_with_tokens": "上下文 {{tokens}}",
@@ -63,6 +65,8 @@
     "context_checkpoint_delete_confirm": "确认删除这份摘要吗？删除后会重新向模型发送完整历史。"
   },
   "tool_part": {
+    "summary_thinking": "思考",
+    "summary_thinking_active": "思考中",
     "memory_create": "创建记忆",
     "memory_edit": "编辑记忆",
     "memory_delete": "删除记忆",
@@ -95,5 +99,10 @@
     "open_video_in_new_window": "在新窗口打开视频",
     "audio_load_failed": "加载音频失败：{{url}}",
     "open_audio_in_new_window": "在新窗口打开音频"
+  },
+  "image_part": {
+    "more": "+{{count}}",
+    "collapse": "收起",
+    "expand_hint": "展开全部图片"
   }
 }

@@ -156,6 +156,11 @@ class GenerationLoop(
         headless: Boolean = false,
         // 只有前台聊天主生成路径显式打开，避免自动做梦/记忆整理/标题/翻译等写快照
         recordCacheKeepalive: Boolean = false,
+        /**
+         * 生成中途插话：每步工具调用结束后、下一次请求前调用一次，
+         * 返回的 USER 消息会并入当前对话继续生成（返回 null 表示没有插话）。
+         */
+        steeringProvider: (suspend () -> UIMessage?)? = null,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -696,6 +701,25 @@ class GenerationLoop(
                     )
                 )
             )
+
+            // 工具调用结束、下一次请求之前：把用户在生成期间插的话并入对话，
+            // 下一步模型就能看到，而不是等整轮结束再另起一回合。
+            // 插话失败不能打断生成，所以包一层 try。
+            if (steeringProvider != null) {
+                val steering = try {
+                    steeringProvider()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "steeringProvider failed", e)
+                    null
+                }
+                if (steering != null) {
+                    Log.i(TAG, "generateText: steering message injected mid-turn")
+                    messages = messages + steering
+                    emit(GenerationChunk.Messages(messages))
+                }
+            }
         }
 
     }.flowOn(Dispatchers.IO)
@@ -1479,9 +1503,15 @@ private suspend fun executeToolCall(
             }
             Log.i(TAG, "generateText: executing tool ${toolDef.name} with args: $args")
 
+            // 记下真正开始执行的时间，工具耗时才算得出来
+            val startedAt = kotlin.time.Clock.System.now()
             val result = toolDef.execute(args)
 
-            tool.copy(output = result)
+            tool.copy(
+                output = result,
+                startedAt = startedAt,
+                finishedAt = kotlin.time.Clock.System.now(),
+            )
         }
     }
 }

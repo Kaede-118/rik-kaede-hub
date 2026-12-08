@@ -22,6 +22,9 @@ import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.FolderRepository
 import me.rerere.rikkahub.service.ChatService
+import me.rerere.rikkahub.service.MessageQueueState
+import me.rerere.rikkahub.service.QueuedMessage
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import me.rerere.rikkahub.web.dto.ConversationDto
@@ -35,6 +38,7 @@ import me.rerere.rikkahub.web.dto.ForkConversationResponse
 import me.rerere.rikkahub.web.dto.MoveConversationRequest
 import me.rerere.rikkahub.web.dto.MoveConversationToFolderRequest
 import me.rerere.rikkahub.web.dto.PagedResult
+import me.rerere.rikkahub.web.dto.QueuedMessageDto
 import me.rerere.rikkahub.web.dto.RegenerateRequest
 import me.rerere.rikkahub.web.dto.SelectMessageNodeRequest
 import me.rerere.rikkahub.web.dto.SendMessageRequest
@@ -48,6 +52,28 @@ import me.rerere.rikkahub.web.dto.toListDto
 import me.rerere.rikkahub.utils.JsonInstant
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
+
+/** 队列状态转成 Web 提示用的精简 DTO：只保留短文本与「有无附件」 */
+private fun MessageQueueState.toQueuedDtos():
+    Pair<List<QueuedMessageDto>, List<QueuedMessageDto>> {
+    fun QueuedMessage.toDto() = QueuedMessageDto(
+        id = id.toString(),
+        text = parts.filterIsInstance<UIMessagePart.Text>()
+            .joinToString("\n") { it.text }
+            .take(200),
+        hasAttachments = parts.any { it !is UIMessagePart.Text },
+    )
+    return messages.map { it.toDto() } to steering.map { it.toDto() }
+}
+
+/** 会话 + 生成状态 + 队列，一次组装出完整的 DTO */
+private fun ChatService.toDtoWithQueue(
+    conversation: me.rerere.rikkahub.data.model.Conversation,
+    isGenerating: Boolean,
+): ConversationDto {
+    val (queued, steering) = getMessageQueueFlow(conversation.id).value.toQueuedDtos()
+    return conversation.toDto(isGenerating, queued, steering)
+}
 
 fun Route.conversationRoutes(
     chatService: ChatService,
@@ -189,7 +215,7 @@ fun Route.conversationRoutes(
                 ?: throw NotFoundException("Conversation not found")
 
             val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null
-            call.respond(conversation.toDto(isGenerating))
+            call.respond(chatService.toDtoWithQueue(conversation, isGenerating))
         }
 
         // DELETE /api/conversations/{id} - Delete conversation
@@ -258,7 +284,10 @@ fun Route.conversationRoutes(
             }
 
             val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null
-            call.respond(HttpStatusCode.OK, chatService.getConversationFlow(uuid).first().toDto(isGenerating))
+            call.respond(
+                HttpStatusCode.OK,
+                chatService.toDtoWithQueue(chatService.getConversationFlow(uuid).first(), isGenerating),
+            )
         }
 
         // POST /api/conversations/{id}/config - Update the chat configuration held by the conversation
@@ -297,7 +326,10 @@ fun Route.conversationRoutes(
             }
 
             val isGenerating = chatService.getGenerationJobStateFlow(uuid).first() != null
-            call.respond(HttpStatusCode.OK, chatService.getConversationFlow(uuid).first().toDto(isGenerating))
+            call.respond(
+                HttpStatusCode.OK,
+                chatService.toDtoWithQueue(chatService.getConversationFlow(uuid).first(), isGenerating),
+            )
         }
 
         // POST /api/conversations/{id}/move - Move conversation to another assistant
@@ -414,6 +446,15 @@ fun Route.conversationRoutes(
             call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
         }
 
+        // POST /api/conversations/{id}/queue/{messageId}/interrupt - 立即插话
+        // 打断当前生成并把这条排队消息提到队首马上发送
+        post("/{id}/queue/{messageId}/interrupt") {
+            val uuid = call.parameters["id"].toUuid("conversation id")
+            val messageId = call.parameters["messageId"].toUuid("queued message id")
+            chatService.interruptQueuedMessage(uuid, messageId)
+            call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
+        }
+
         // POST /api/conversations/{id}/stop - Stop generation
         post("/{id}/stop") {
             val uuid = call.parameters["id"].toUuid("conversation id")
@@ -447,14 +488,23 @@ fun Route.conversationRoutes(
 
                 val knownErrorIds = chatService.errors.value.map { it.id }.toMutableSet()
 
+                // 队列也参与合并：生成中发消息时 Web 端要能立刻看到「已排队 / 已插入本轮」
                 val conversationEvents = combine(
                     chatService.getConversationFlow(uuid),
                     chatService
                         .getGenerationJobStateFlow(uuid)
                         .map { it != null }
-                        .distinctUntilChanged()
-                ) { conversation, isGenerating ->
-                    ConversationStreamPayload.Conversation(conversation.toDto(isGenerating))
+                        .distinctUntilChanged(),
+                    chatService.getMessageQueueFlow(uuid),
+                ) { conversation, isGenerating, queue ->
+                    val (queued, steering) = queue.toQueuedDtos()
+                    ConversationStreamPayload.Conversation(
+                        conversation.toDto(
+                            isGenerating = isGenerating,
+                            queuedMessages = queued,
+                            steeringMessages = steering,
+                        )
+                    )
                 }
 
                 val errorEvents = chatService.errors.map { errors ->

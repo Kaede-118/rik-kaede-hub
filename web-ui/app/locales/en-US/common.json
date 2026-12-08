@@ -90,7 +90,12 @@
     "role_message": "message",
     "jump_to_message": "Jump to message {{index}} ({{role}})",
     "message_title": "Message {{index}} ({{role}})",
-    "no_preview": "No preview available"
+    "no_preview": "No preview available",
+    "scroll_top": "Scroll to top",
+    "previous": "Previous message",
+    "next": "Next message",
+    "scroll_bottom": "Scroll to bottom",
+    "open_list": "Quick jump"
   },
   "workbench": {
     "preview": "Preview",

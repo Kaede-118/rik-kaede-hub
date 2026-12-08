@@ -1098,6 +1098,8 @@ val ALWAYS_ADD_LOCAL_TOOLS: List<LocalToolOption> = listOf(
     // 用量统计与模型单价：模型需要能自己查账、自己补价格
     LocalToolOption.UsageStats,
     LocalToolOption.ModelPrice,
+    // 表情包：列表情 / 发表情 / 添加 / 按名字看图
+    LocalToolOption.EmojiPack,
 )
 
 /** 把已经不存在的旧序列名换成现在的选项，只做映射，不动用户关掉的开关 */

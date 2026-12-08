@@ -21,6 +21,12 @@ data class QueuedMessage(
 data class MessageQueueState(
     val messages: List<QueuedMessage> = emptyList(),
     val paused: Boolean = false,
+    /**
+     * 已经在当前生成回合中途插入、但本轮还没生成完的消息。
+     *
+     * 与 [messages] 分开：它们不再是「待发送」，只是给界面一个「本轮已插入」的提示。
+     */
+    val steering: List<QueuedMessage> = emptyList(),
 )
 
 internal fun unreferencedQueuedAttachmentUrls(
@@ -63,6 +69,50 @@ class MessageQueue {
         val next = current.messages.firstOrNull()?.takeUnless { it.isEditing } ?: return null
         mutableState.value = current.copy(messages = current.messages.drop(1))
         return next
+    }
+
+    /**
+     * 取一条可以在当前生成回合中途插入的消息。
+     *
+     * 顺序仍然先来后到，但会跳过正在编辑的条目和带 [QueuedMessage.reply] 观察者的语音消息：
+     * 语音要自己的回复通道，混进当前回合会让它的 deferred 永远等不到结果。
+     */
+    @Synchronized
+    fun takeNextSteerable(): QueuedMessage? {
+        val current = state.value
+        if (current.paused) return null
+        val target = current.messages.firstOrNull { !it.isEditing && it.reply == null } ?: return null
+        mutableState.value = current.copy(
+            messages = current.messages.filterNot { it.id == target.id },
+            steering = current.steering + target,
+        )
+        return target
+    }
+
+    /** 本轮生成结束：清掉「已插入」提示（消息本身已经写进对话） */
+    @Synchronized
+    fun clearSteering() {
+        if (state.value.steering.isEmpty()) return
+        mutableState.value = state.value.copy(steering = emptyList())
+    }
+
+    /** 取出指定排队消息（「立即插话」要先把它从原位置摘出来） */
+    @Synchronized
+    fun takeById(id: Uuid): QueuedMessage? {
+        val current = state.value
+        val target = current.messages.find { it.id == id } ?: return null
+        mutableState.value =
+            current.copy(messages = current.messages.filterNot { it.id == id })
+        return target
+    }
+
+    /** 放到队首：立即插话要先于其他排队消息派发 */
+    @Synchronized
+    fun prepend(message: QueuedMessage) {
+        val current = state.value
+        mutableState.value = current.copy(
+            messages = listOf(message) + current.messages.filterNot { it.id == message.id },
+        )
     }
 
     @Synchronized

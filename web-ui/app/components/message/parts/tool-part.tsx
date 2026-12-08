@@ -124,7 +124,7 @@ function getToolIcon(toolName: string, action?: string) {
   return Wrench;
 }
 
-function getToolTitle(
+export function getToolTitle(
   toolName: string,
   args: unknown,
   t: TFunction,
@@ -488,6 +488,13 @@ export function ToolPart({
   );
 
   const title = getToolTitle(tool.toolName, args, t, i18n.language);
+  // 本地执行耗时：只有记录了起止时间才算得出来
+  const durationLabel = React.useMemo(() => {
+    if (!tool.startedAt || !tool.finishedAt) return null;
+    const ms = Date.parse(tool.finishedAt) - Date.parse(tool.startedAt);
+    if (!Number.isFinite(ms) || ms < 0) return null;
+    return ms < 1000 ? ms + "ms" : (ms / 1000).toFixed(1) + "s";
+  }, [tool.startedAt, tool.finishedAt]);
   const isPending = tool.output.length === 0 && tool.approvalState.type === "pending";
   const isDenied = tool.approvalState.type === "denied";
   const deniedReason =
@@ -533,7 +540,14 @@ export function ToolPart({
             <Icon className="h-4 w-4 text-primary" />
           )
         }
-        label={<span className="text-foreground line-clamp-2 text-sm font-medium">{title}</span>}
+        label={
+          <span className="text-foreground line-clamp-2 text-sm font-medium">
+            {title}
+            {durationLabel ? (
+              <span className="ml-2 text-muted-foreground text-xs">{durationLabel}</span>
+            ) : null}
+          </span>
+        }
         extra={
           isPending && onToolApproval ? (
             <div className="flex items-center gap-1">

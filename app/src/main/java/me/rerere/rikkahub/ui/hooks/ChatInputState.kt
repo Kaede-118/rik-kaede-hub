@@ -113,15 +113,17 @@ class ChatInputState {
                     }
                 }
                 if (editedTextIndex < 0 && text.isNotBlank()) {
-                    merged.add(0, UIMessagePart.Text(text))
+                    // 先附件后文本：与新建消息的发送顺序保持一致
+                    merged.add(UIMessagePart.Text(text))
                 }
                 // Newly added attachments are appended in insertion order.
                 merged.addAll(remainingAttachments)
                 return merged
             }
-            return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
+            return if (text.isBlank()) messageContent else messageContent + UIMessagePart.Text(text)
         }
-        return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
+        // 先发附件（图片等）再发文本：气泡里图片在上、文字在下
+        return if (text.isBlank()) messageContent else messageContent + UIMessagePart.Text(text)
     }
 
     fun isEmpty(): Boolean {

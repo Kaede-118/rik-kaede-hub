@@ -14,6 +14,7 @@ import {
   ConversationScrollButton,
 } from "~/components/extended/conversation";
 import { ChatInput } from "~/components/input/chat-input";
+import { QueuedMessagesBar } from "~/components/input/queued-messages-bar";
 import { ChatMessage } from "~/components/message/chat-message";
 import { Button } from "~/components/ui/button";
 import { Drawer, DrawerContent } from "~/components/ui/drawer";
@@ -279,25 +280,6 @@ function buildEditedParts(session: EditingSession, draftParts: UIMessagePart[]):
   return [...preservedParts, ...appendedAttachments];
 }
 
-/** 首字之前的等待文案；超过 10 秒补一句说明，但不假装知道精确阶段 */
-const WaitingForModelText = React.memo(() => {
-  const { t } = useTranslation("page");
-  const [seconds, setSeconds] = React.useState(0);
-
-  React.useEffect(() => {
-    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  return (
-    <span className="self-center text-xs text-muted-foreground">
-      {seconds >= 10
-        ? t("conversations.waiting.response_slow", { seconds })
-        : t("conversations.waiting.response", { seconds })}
-    </span>
-  );
-});
-
 function applyNodeUpdate(
   conversation: ConversationDto,
   event: ConversationNodeUpdateEventDto,
@@ -333,6 +315,38 @@ function applyNodeUpdate(
 function useConversationDetail(activeId: string | null, updateSummary: ConversationSummaryUpdater) {
   const { t } = useTranslation("page");
   const [detail, setDetail] = React.useState<ConversationDto | null>(null);
+  // node_update 生成时非常密集（近似每 token 一条），逐条 setDetail 会让整棵消息树
+  // 每个 token 重新渲染，Markdown 再解析一遍，看起来就「每秒挤出十个字」。
+  // 这里先攒起来，80ms 合并应用一次。
+  const pendingUpdatesRef = React.useRef<Array<Parameters<typeof applyNodeUpdate>[1]>>([]);
+  const flushTimerRef = React.useRef<number | null>(null);
+  const flushNodeUpdates = React.useCallback(() => {
+    flushTimerRef.current = null;
+    const updates = pendingUpdatesRef.current;
+    pendingUpdatesRef.current = [];
+    if (updates.length === 0) return;
+    setDetail((prev) => {
+      if (!prev) return prev;
+      let next = prev;
+      for (const update of updates) {
+        const applied = applyNodeUpdate(next, update);
+        if (applied !== next) next = applied;
+      }
+      if (next === prev) return prev;
+      if (prev.isGenerating !== next.isGenerating) {
+        updateSummary(toConversationSummaryUpdate(next));
+      }
+      return next;
+    });
+  }, [updateSummary]);
+  const enqueueNodeUpdate = React.useCallback(
+    (update: Parameters<typeof applyNodeUpdate>[1]) => {
+      pendingUpdatesRef.current.push(update);
+      if (flushTimerRef.current !== null) return;
+      flushTimerRef.current = window.setTimeout(flushNodeUpdates, 80);
+    },
+    [flushNodeUpdates],
+  );
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [detailError, setDetailError] = React.useState<string | null>(null);
 
@@ -414,6 +428,13 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
               optimisticGeneratingRef.current = false;
               setOptimisticGenerating(false);
             }
+            // 新的完整快照到了：丢掉还没应用的增量，否则它们会晚一步写回、把
+            // isGenerating 又改回 true（表现为完成瞬间统计消失、按钮变灰）
+            pendingUpdatesRef.current = [];
+            if (flushTimerRef.current !== null) {
+              window.clearTimeout(flushTimerRef.current);
+              flushTimerRef.current = null;
+            }
             setDetail(data.conversation);
             updateSummary(toConversationSummaryUpdate(data.conversation));
             setDetailError(null);
@@ -428,15 +449,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
             optimisticGeneratingRef.current = false;
             setOptimisticGenerating(false);
           }
-          setDetail((prev) => {
-            if (!prev) return prev;
-            const next = applyNodeUpdate(prev, data);
-            if (next === prev) return prev;
-            if (prev.isGenerating !== next.isGenerating) {
-              updateSummary(toConversationSummaryUpdate(next));
-            }
-            return next;
-          });
+          enqueueNodeUpdate(data);
           setDetailError(null);
           setDetailLoading(false);
         },
@@ -465,13 +478,48 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
   // 乐观标记也算「生成中」：编辑/发送后服务端可能先推一次旧的空闲状态，
   // 不能让它触发完成音效，也不能让省略号闪一下
   const detailGenerating = (detail?.isGenerating ?? false) || optimisticGenerating;
+  // 回复完成且标签页在后台：闪烁标题栏（提示音已有，这里补一个视觉提示）
+  const titleFlashTimerRef = React.useRef<number | null>(null);
+  const titleFlashBaseRef = React.useRef("");
+  const stopTitleFlash = React.useCallback(() => {
+    if (titleFlashTimerRef.current !== null) {
+      window.clearInterval(titleFlashTimerRef.current);
+      titleFlashTimerRef.current = null;
+    }
+    if (titleFlashBaseRef.current) {
+      document.title = titleFlashBaseRef.current;
+      titleFlashBaseRef.current = "";
+    }
+  }, []);
+  const startTitleFlash = React.useCallback(() => {
+    if (typeof document === "undefined" || !document.hidden) return;
+    stopTitleFlash();
+    titleFlashBaseRef.current = document.title;
+    let highlighted = false;
+    titleFlashTimerRef.current = window.setInterval(() => {
+      highlighted = !highlighted;
+      document.title = highlighted
+        ? "● 新回复"
+        : titleFlashBaseRef.current;
+    }, 900);
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        stopTitleFlash();
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }, [stopTitleFlash]);
+  React.useEffect(() => stopTitleFlash, [stopTitleFlash]);
+
   React.useEffect(() => {
     const previous = lastGeneratingRef.current;
     if (previous.id === detailId && previous.generating && !detailGenerating) {
       playReplyFinishedSound();
+      startTitleFlash();
     }
     lastGeneratingRef.current = { id: detailId, generating: detailGenerating };
-  }, [detailId, detailGenerating]);
+  }, [detailId, detailGenerating, startTitleFlash]);
 
   const selectedNodeMessages = React.useMemo<SelectedNodeMessage[]>(() => {
     if (!detail) return [];
@@ -714,7 +762,12 @@ const ConversationTimeline = React.memo(
     }, [selectedNodeMessages, settings?.costSetting]);
 
     return (
-      <Conversation className="flex-1 min-h-0">
+      <Conversation
+        className="flex-1 min-h-0"
+        conversationId={activeId ?? undefined}
+        generating={isGenerating}
+        messageCount={selectedNodeMessages.length}
+      >
         <ConversationContent
           className={cn("mx-auto w-full max-w-3xl gap-4 px-4 py-6", contentClassName)}
         >
@@ -775,12 +828,7 @@ const ConversationTimeline = React.memo(
                 </div>
               );
             })}
-          {!detailLoading && !detailError && activeId && isGenerating && (
-            <div className="flex items-start gap-2 py-2">
-              <TypingIndicator className="px-1 py-2" />
-              {awaitingFirstChunk && <WaitingForModelText />}
-            </div>
-          )}
+
         </ConversationContent>
 
         {canQuickJump ? (
@@ -792,8 +840,8 @@ const ConversationTimeline = React.memo(
             }))}
           />
         ) : null}
-
         <ConversationScrollButton />
+
       </Conversation>
     );
   },
@@ -1219,6 +1267,12 @@ function ConversationsPageInner() {
             <p className="text-lg text-muted-foreground">{t("conversations.welcome_prompt")}</p>
           </div>
         )}
+        <QueuedMessagesBar
+          conversationId={activeId ?? undefined}
+          isGenerating={(detail?.isGenerating ?? false) || optimisticGenerating}
+          queued={detail?.queuedMessages}
+          steering={detail?.steeringMessages}
+        />
         <ChatInput
           value={inputText}
           attachments={inputAttachments}

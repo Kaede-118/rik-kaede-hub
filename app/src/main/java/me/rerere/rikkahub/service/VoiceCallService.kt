@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.utils.NotificationIcon
+
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -734,7 +736,7 @@ class VoiceCallService : Service(), KoinComponent {
         return NotificationCompat.Builder(this, VOICE_CALL_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(if (isVideo) l10n("视频通话", "Video call") else l10n("语音通话", "Voice call"))
             .setContentText(contentText)
-            .setSmallIcon(R.drawable.ic_stat_rikkahub)
+            .setSmallIcon(NotificationIcon.current())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(contentIntent)

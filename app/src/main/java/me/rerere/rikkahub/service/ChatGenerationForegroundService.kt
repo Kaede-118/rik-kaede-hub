@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.utils.NotificationIcon
+
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -152,7 +154,7 @@ class ChatGenerationForegroundService : Service() {
 
     private fun buildNotification(conversationId: String) =
         NotificationCompat.Builder(this, CHAT_LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_rikkahub)
+            .setSmallIcon(NotificationIcon.current())
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.notification_live_update_title))
             .setContentIntent(getConversationPendingIntent(conversationId))

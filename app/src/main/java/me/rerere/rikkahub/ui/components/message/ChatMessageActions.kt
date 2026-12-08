@@ -86,6 +86,8 @@ fun ColumnScope.ChatMessageActionButtons(
     onOpenActionSheet: () -> Unit,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
+    /** 生成中：只保留编辑按钮，点它打断生成并改文本 */
+    onlyEdit: Boolean = false,
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
@@ -108,7 +110,18 @@ fun ColumnScope.ChatMessageActionButtons(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!hidden(display.hideMessageCopyButton)) {
+        // 生成中只给编辑：其它按钮（重新生成、语音）此刻点了只会添乱
+        if (onlyEdit) {
+            if (!hidden(display.hideAllMessageActionBar)) {
+                ChatMessageActionButton(
+                    icon = HugeIcons.PencilEdit01,
+                    contentDescription = stringResource(R.string.edit),
+                    onClick = onEdit,
+                )
+            }
+        }
+
+        if (!onlyEdit && !hidden(display.hideMessageCopyButton)) {
             ChatMessageActionButton(
                 icon = HugeIcons.Copy01,
                 contentDescription = stringResource(R.string.copy),
@@ -117,7 +130,8 @@ fun ColumnScope.ChatMessageActionButtons(
         }
 
         // 编辑按钮直接放在气泡下方，之前只藏在「更多」里，改一句话要多点两步
-        if (!hidden(display.hideAllMessageActionBar)) {
+        // onlyEdit 时上面已经画过一个，这里不能再画，否则会出现两个铅笔
+        if (!onlyEdit && !hidden(display.hideAllMessageActionBar)) {
             ChatMessageActionButton(
                 icon = HugeIcons.PencilEdit01,
                 contentDescription = stringResource(R.string.edit),

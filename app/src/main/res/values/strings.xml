@@ -10,7 +10,7 @@
   <string name="about_page_version">Version</string>
   <string name="about_page_website">Website</string>
   <string name="add">Add</string>
-  <string name="app_name">Lantern</string>
+  <string name="app_name">RKH</string>
   <string name="asr_button_content_description">Speech Recognition</string>
   <string name="asr_button_stop">Stop</string>
   <string name="asr_step_hotwords_placeholder">hotword1, hotword2, hotword3</string>
@@ -598,7 +598,7 @@
   <string name="debug_reset_chat_model">Reset chat model</string>
   <string name="debug_toast_test">Test %1$d</string>
   <string name="deep_thinking">Deep Thinking</string>
-  <string name="deep_thinking_seconds">Thought for %1$.1f seconds</string>
+  <string name="deep_thinking_seconds">Thought · %1$.0f s</string>
   <string name="delete">Delete</string>
   <string name="donate_page_afdian_desc">For 🇨🇳 users</string>
   <string name="donate_page_afdian_title">Afdian</string>
@@ -2996,6 +2996,7 @@
   <string name="chat_page_queue_video">[Video]</string>
   <string name="chat_page_queue_editing">Editing</string>
   <string name="chat_page_queue_remove">Remove</string>
+    <string name="chat_page_queue_interrupt">Interrupt</string>
   <string name="chat_page_queue_edit_title">Edit queued message</string>
   <string name="chat_page_queue_paused_count">Queue paused · %1$d</string>
   <string name="chat_page_queue_pending_count">Queued · %1$d</string>
@@ -3820,4 +3821,19 @@
   <string name="history_page_selected_count">%1$d selected</string>
   <string name="history_page_exit_selection">Exit selection</string>
   <string name="history_page_delete_selected_text">The %1$d selected conversations will be deleted. This can\'t be undone.</string>
+    <!-- 表情包（Emoji pack） -->
+    <string name="chat_page_queue_steering_count">%1$d inserted into this turn</string>
+    <string name="emoji_picker_title">Emoji</string>
+    <string name="emoji_picker_empty">No emoji yet — tap + to add one</string>
+    <string name="emoji_picker_add">Add emoji</string>
+    <string name="emoji_add_title">Add emoji</string>
+    <string name="emoji_add_name">Name (used as [emoji:name])</string>
+    <string name="emoji_add_url">Image URL or local path</string>
+    <string name="emoji_add_pick">Pick from gallery</string>
+    <string name="emoji_add_confirm">Add</string>
+    <string name="emoji_delete">Delete</string>
+    <string name="emoji_toast_added">Emoji “%1$s” added</string>
+    <string name="emoji_toast_deleted">Emoji “%1$s” deleted</string>
+    <string name="emoji_toast_exists">An emoji with this name already exists</string>
+    <string name="emoji_toast_invalid">Invalid name or image</string>
 </resources>

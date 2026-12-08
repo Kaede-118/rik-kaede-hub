@@ -54,6 +54,13 @@ data class UIMessage(
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
+    /**
+     * 各 part 首次出现的时间（毫秒时间戳），与 [parts] 等长。
+     *
+     * SNS 式分段渲染时，每段正文用它当「发送时间」；0 或长度不足表示未知（旧消息）。
+     * 工具 part 也会被记一个首次出现时间，但折叠行只显示正文段的时间。
+     */
+    val partTimestamps: List<Long> = emptyList(),
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->

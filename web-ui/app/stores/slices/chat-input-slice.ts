@@ -91,6 +91,7 @@ export const createChatInputSlice: StateCreator<AppStoreState, [], [], ChatInput
       text: draft.text,
     };
 
-    return [textPart, ...draft.parts];
+    // 先附件（图片等）后文本：气泡里图片在上、文字在下
+    return [...draft.parts, textPart];
   },
 });

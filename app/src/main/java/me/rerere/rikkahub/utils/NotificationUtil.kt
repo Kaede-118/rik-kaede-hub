@@ -19,7 +19,8 @@ class NotificationConfig {
     var title: String = ""
     var content: String = ""
     var subText: String? = null
-    var smallIcon: Int = R.drawable.ic_stat_rikkahub
+    /** 0 表示跟随桌面图标设置（见 NotificationIcon） */
+    var smallIcon: Int = 0
     var autoCancel: Boolean = false
     var ongoing: Boolean = false
     var onlyAlertOnce: Boolean = false
@@ -86,7 +87,9 @@ object NotificationUtil {
         return NotificationCompat.Builder(context, channelId).apply {
             setContentTitle(config.title)
             setContentText(config.content)
-            setSmallIcon(config.smallIcon)
+            val resolvedSmallIcon =
+                if (config.smallIcon != 0) config.smallIcon else NotificationIcon.current()
+            setSmallIcon(resolvedSmallIcon)
             setAutoCancel(config.autoCancel)
             setOngoing(config.ongoing)
             setOnlyAlertOnce(config.onlyAlertOnce)

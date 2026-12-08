@@ -193,6 +193,14 @@ data class UploadFilesResponseDto(
     val files: List<UploadedFileDto>
 )
 
+/** 排队中 / 已插入本轮的输入（Web 端只用来提示，不支持编辑） */
+@Serializable
+data class QueuedMessageDto(
+    val id: String,
+    val text: String,
+    val hasAttachments: Boolean = false,
+)
+
 @Serializable
 data class ConversationDto(
     val id: String,
@@ -209,7 +217,11 @@ data class ConversationDto(
     val folderId: String? = null,
     val createAt: Long,
     val updateAt: Long,
-    val isGenerating: Boolean = false
+    val isGenerating: Boolean = false,
+    /** 生成中排队、等本轮结束后发送的消息 */
+    val queuedMessages: List<QueuedMessageDto> = emptyList(),
+    /** 已经插进当前生成回合的消息（模型下一步就能看到） */
+    val steeringMessages: List<QueuedMessageDto> = emptyList(),
 )
 
 @Serializable
@@ -238,6 +250,8 @@ data class MessageDto(
     val ttftMs: Long? = null,
     val translation: String? = null,
     val isContextCheckpoint: Boolean = false,
+    /** 各 part 首次出现时间（毫秒），与 parts 等长；Web 端分段显示发送时间用 */
+    val partTimestamps: List<Long> = emptyList(),
 )
 
 @Serializable
@@ -344,7 +358,11 @@ fun me.rerere.rikkahub.data.model.Folder.toDto() = FolderDto(
     createAt = createAt.toEpochMilli(),
 )
 
-fun Conversation.toDto(isGenerating: Boolean = false) = ConversationDto(
+fun Conversation.toDto(
+    isGenerating: Boolean = false,
+    queuedMessages: List<QueuedMessageDto> = emptyList(),
+    steeringMessages: List<QueuedMessageDto> = emptyList(),
+) = ConversationDto(
     id = id.toString(),
     assistantId = assistantId.toString(),
     title = title,
@@ -359,7 +377,9 @@ fun Conversation.toDto(isGenerating: Boolean = false) = ConversationDto(
     folderId = folderId?.toString(),
     createAt = createAt.toEpochMilli(),
     updateAt = updateAt.toEpochMilli(),
-    isGenerating = isGenerating
+    isGenerating = isGenerating,
+    queuedMessages = queuedMessages,
+    steeringMessages = steeringMessages,
 )
 
 fun MessageNode.toDto() = MessageNodeDto(
@@ -384,4 +404,5 @@ fun UIMessage.toDto() = MessageDto(
     ttftMs = ttftMs,
     translation = translation,
     isContextCheckpoint = isContextCheckpoint,
+    partTimestamps = partTimestamps,
 )

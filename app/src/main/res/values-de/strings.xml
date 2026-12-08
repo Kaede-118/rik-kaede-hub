@@ -17,7 +17,7 @@
   <string name="about_page_version">Version</string>
   <string name="about_page_website">Website</string>
   <string name="add">Hinzufügen</string>
-  <string name="app_name">RikkaHub</string>
+  <string name="app_name">RKH</string>
   <string name="asr_button_content_description">Spracherkennung</string>
   <string name="asr_button_stop">Stopp</string>
   <string name="assistant_page_image_url">Bild-URL</string>
@@ -304,7 +304,7 @@
   <string name="create_fork">Fork erstellen</string>
   <string name="db_migrating">Datenbank wird migriert...</string>
   <string name="deep_thinking">Tiefes Denken</string>
-  <string name="deep_thinking_seconds">%1$.1f Sekunden nachgedacht</string>
+  <string name="deep_thinking_seconds">%1$.0f Sekunden nachgedacht</string>
   <string name="delete">Löschen</string>
   <string name="donate_page_afdian_desc">Für 🇨🇳 Nutzer</string>
   <string name="donate_page_donation_methods">Spendenmethoden</string>
@@ -1336,6 +1336,7 @@
   <string name="chat_page_queue_video">[Video]</string>
   <string name="chat_page_queue_editing">Bearbeiten</string>
   <string name="chat_page_queue_remove">Entfernen</string>
+    <string name="chat_page_queue_interrupt">Unterbrechen</string>
   <string name="chat_page_queue_edit_title">Wartende Nachricht bearbeiten</string>
   <string name="media_creation_status_preparing">Assets werden hochgeladen</string>
   <string name="media_creation_status_queued">In Warteschlange</string>

@@ -111,6 +111,7 @@ class SettingsStore internal constructor(
         val NETWORK_SETTING = stringPreferencesKey("network_setting")
         val COST_SETTING = stringPreferencesKey("cost_setting")
 val MODEL_PRICES = stringPreferencesKey("model_prices")
+        val EMOJIS = stringPreferencesKey("emojis")
         val HUADENG_SETTINGS = stringPreferencesKey("huadeng_settings")
         val WECHAT_BOT_SETTING = stringPreferencesKey("wechat_bot_setting")
         val QQ_BOT_SETTING = stringPreferencesKey("qq_bot_setting")

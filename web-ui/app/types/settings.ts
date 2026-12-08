@@ -147,6 +147,14 @@ export interface SearchServiceOption {
   [key: string]: unknown;
 }
 
+/** 表情包条目（图片本体在服务端私有目录，这里只有元数据） */
+export interface EmojiEntry {
+  name: string;
+  fileName: string;
+  mimeType: string;
+  addedAt: number;
+}
+
 /**
  * App settings (streamed via SSE)
  * @see app/src/main/java/me/rerere/rikkahub/data/datastore/Settings.kt - Settings
@@ -155,6 +163,8 @@ export interface Settings {
   dynamicColor: boolean;
   /** 成本预估单价（元 / 百万 token） */
   costSetting?: CostSetting;
+  /** 表情包（图片通过 /api/emoji?name= 取） */
+  emojis?: EmojiEntry[];
   themeId: string;
   developerMode: boolean;
   displaySetting: DisplaySetting;

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ReasoningPart, ToolPart, UIMessagePart } from "~/types";
 
 import { ChainOfThought } from "./chain-of-thought";
+import { EmojiImage } from "./emoji-image";
 import { AudioPart } from "./parts/audio-part";
 import { DocumentPart } from "./parts/document-part";
 import { ImagePart } from "./parts/image-part";
@@ -23,6 +24,12 @@ type ThinkingStep =
       tool: ToolPart;
     };
 
+/** 正文里可以直接渲染的“表情”伪 part（由 chat-message 按占位符切出来） */
+export type EmojiRenderPart = { type: "emoji"; name: string };
+
+/** 消息渲染时能出现的最小单元：真实 part 或表情伪 part */
+export type RenderPart = UIMessagePart | EmojiRenderPart;
+
 type MessagePartBlock =
   | {
       type: "thinking";
@@ -30,11 +37,11 @@ type MessagePartBlock =
     }
   | {
       type: "content";
-      part: UIMessagePart;
+      part: RenderPart;
       index: number;
     };
 
-export function groupMessageParts(parts: UIMessagePart[]): MessagePartBlock[] {
+export function groupMessageParts(parts: RenderPart[]): MessagePartBlock[] {
   const result: MessagePartBlock[] = [];
   let currentThinkingSteps: ThinkingStep[] = [];
 
@@ -64,18 +71,26 @@ export function groupMessageParts(parts: UIMessagePart[]): MessagePartBlock[] {
 }
 
 interface MessagePartsProps {
-  parts: UIMessagePart[];
+  parts: RenderPart[];
   loading?: boolean;
   onToolApproval?: (toolCallId: string, approved: boolean, reason: string, answer?: string) => void | Promise<void>;
   onClickCitation?: (id: string) => void;
+  /**
+   * 给每个正文块套一层容器（例如气泡）。
+   * 手机端是「一段正文一个气泡」，Web 用这个钩子对齐；返回 null 表示该块不套（如表情图）。
+   */
+  wrapContent?: (rendered: React.ReactNode, part: RenderPart) => React.ReactNode;
 }
 
-function renderContentPart(
-  part: UIMessagePart,
+export function renderContentPart(
+  part: RenderPart,
   t: (key: string, options?: Record<string, unknown>) => string,
   loading?: boolean,
   onClickCitation?: (id: string) => void,
 ) {
+  if (part.type === "emoji") {
+    return <EmojiImage name={part.name} />;
+  }
   switch (part.type) {
     case "text":
       return <TextPart text={part.text} isAnimating={loading} onClickCitation={onClickCitation} />;
@@ -103,6 +118,7 @@ export const MessageParts = React.memo(({
   loading = false,
   onToolApproval,
   onClickCitation,
+  wrapContent,
 }: MessagePartsProps) => {
   const { t } = useTranslation("message");
   const groupedParts = React.useMemo(() => groupMessageParts(parts), [parts]);
@@ -159,9 +175,10 @@ export const MessageParts = React.memo(({
           );
         }
 
+        const rendered = renderContentPart(block.part, t, loading, onClickCitation);
         return (
           <React.Fragment key={`content-${block.index}`}>
-            {renderContentPart(block.part, t, loading, onClickCitation)}
+            {wrapContent ? wrapContent(rendered, block.part) : rendered}
           </React.Fragment>
         );
       })}

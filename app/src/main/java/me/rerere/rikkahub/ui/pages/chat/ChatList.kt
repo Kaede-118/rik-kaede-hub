@@ -24,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
@@ -63,12 +64,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -349,12 +352,65 @@ private fun ChatListNormal(
     var selecting by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
+    /** 区间模式：点首尾各一次选中整段 */
+    var rangeMode by remember { mutableStateOf(false) }
+    var rangeAnchorIndex by remember { mutableStateOf<Int?>(null) }
+    /** 最近一次操作的消息下标，作为「往上/往下全选」的起点 */
+    var lastTouchedIndex by remember { mutableStateOf<Int?>(null) }
     val toggleSelected = { id: Uuid ->
         if (!selectedItems.contains(id)) selectedItems.add(id) else selectedItems.remove(id)
     }
 
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
+
+    // 生成中的「半屏跟随」：短回复直接滚到底，长回复只推进半屏就停住，剩下的交给用户自己滑
+    var autoScrollLocked by remember { mutableStateOf(false) }
+    var lastContentLength by remember { mutableIntStateOf(0) }
+    LaunchedEffect(loading) {
+        if (!loading) {
+            autoScrollLocked = false
+            lastContentLength = 0
+        }
+    }
+    LaunchedEffect(loading) {
+        if (!loading) return@LaunchedEffect
+        snapshotFlow {
+            conversation.messageNodes.lastOrNull()?.currentMessage?.parts
+                ?.sumOf { part -> part.toString().length } ?: 0
+        }
+            .distinctUntilChanged()
+            .collect { length ->
+                if (length <= lastContentLength) {
+                    lastContentLength = length
+                    return@collect
+                }
+                lastContentLength = length
+                if (autoScrollLocked) return@collect
+
+                val layout = state.layoutInfo
+                val total = layout.totalItemsCount
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: return@collect
+                // 还停在底部附近（最后一项已可见）就继续跟随；用户翻上去了就停手
+                if (total - 1 - lastVisible > 1) {
+                    autoScrollLocked = true
+                    return@collect
+                }
+                state.scrollToItem(index = total - 1)
+            }
+    }
+
+    // 自己发消息（最后一条变成 USER）时无条件贴底。
+    // 上面的跟随只在「还停在底部附近」时生效，从历史翻上去再发消息会停在原地。
+    LaunchedEffect(conversation.currentMessages.size) {
+        val last = conversation.currentMessages.lastOrNull() ?: return@LaunchedEffect
+        if (last.role != MessageRole.USER) return@LaunchedEffect
+        // 等新节点进布局再滚，否则 totalItemsCount 还是旧的
+        delay(50)
+        val lastIndex = (state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
+        state.scrollToItem(lastIndex)
+        autoScrollLocked = false
+    }
 
     val assistant = remember(
         settings.assistants,
@@ -447,10 +503,31 @@ private fun ChatListNormal(
                 key = { index, item -> item.id },
             ) { visibleIndex, node ->
                 val index = hiddenPrefixCount + visibleIndex
+                // 选择处理：单点模式逐条切换；区间模式先定锚点，再点另一端选中整段
+                val handleSelect = {
+                    lastTouchedIndex = visibleIndex
+                    if (rangeMode) {
+                        val anchor = rangeAnchorIndex
+                        if (anchor == null) {
+                            rangeAnchorIndex = visibleIndex
+                            selectedItems.clear()
+                            selectedItems.add(node.id)
+                        } else {
+                            val from = minOf(anchor, visibleIndex)
+                            val to = maxOf(anchor, visibleIndex)
+                            selectedItems.clear()
+                            for (i in from..to) {
+                                visibleNodes.getOrNull(i)?.let { selectedItems.add(it.id) }
+                            }
+                        }
+                    } else {
+                        toggleSelected(node.id)
+                    }
+                }
                 Column {
                     ListSelectableItem(
                         key = node.id,
-                        onSelectChange = { toggleSelected(node.id) },
+                        onSelectChange = { handleSelect() },
                         selectedKeys = selectedItems,
                         enabled = selecting,
                     ) {
@@ -513,7 +590,7 @@ private fun ChatListNormal(
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                        ) { toggleSelected(node.id) },
+                                        ) { handleSelect() },
                                 )
                             }
                         }
@@ -536,65 +613,6 @@ private fun ChatListNormal(
                         customSystemPrompt = conversation.customSystemPrompt,
                         onSystemPromptChange = onConversationSystemPromptChange,
                     )
-                }
-            }
-
-            if (loading) {
-                item(LoadingIndicatorKey) {
-                    // 首字之前没有任何可见内容：此时既可能是在排队，也可能在 prefill，
-                    // 客户端分不出来，但至少要告诉用户「请求已经发出、还在等模型」，
-                    // 而不是只转一个圈让人怀疑是不是卡死了。
-                    // 只看本轮（最后一条用户消息之后）有没有助手内容：刚发出时最后一条
-                    // 就是用户消息，拿它判断会误以为「已经出字」而不显示等待文案
-                    val currentMessages = conversation.currentMessages
-                    val lastUserIndex = currentMessages.indexOfLast { it.role == MessageRole.USER }
-                    val thisRound = if (lastUserIndex >= 0) {
-                        currentMessages.drop(lastUserIndex + 1)
-                    } else {
-                        currentMessages
-                    }
-                    val hasAssistantContent = thisRound.any { message ->
-                        message.role == MessageRole.ASSISTANT && message.parts.any { part ->
-                            when (part) {
-                                is UIMessagePart.Text -> part.text.isNotBlank()
-                                is UIMessagePart.Reasoning -> part.reasoning.isNotBlank()
-                                is UIMessagePart.Tool -> true
-                                else -> false
-                            }
-                        }
-                    }
-                    val awaitingFirstChunk = processingStatus == null && !hasAssistantContent
-                    Row(
-                        modifier = Modifier.padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ContainedLoadingIndicator(
-                            modifier = Modifier.size(28.dp)
-                        )
-                        // 连接服务器和等待模型响应是两个阶段，都要带计时
-                        val connectingLabel = stringResource(R.string.chat_phase_connecting)
-                        val waitingLabel = stringResource(R.string.chat_phase_waiting_response)
-                        val phaseLabel = processingStatus?.takeIf {
-                            it == connectingLabel || it == waitingLabel
-                        }
-                        if (phaseLabel != null) {
-                            WaitingPhaseText(prefix = phaseLabel)
-                        } else {
-                            AnimatedVisibility(
-                                visible = processingStatus != null,
-                            ) {
-                                Text(
-                                    text = processingStatus ?: "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (awaitingFirstChunk) {
-                                WaitingForModelText()
-                            }
-                        }
-                    }
                 }
             }
 
@@ -624,12 +642,12 @@ private fun ChatListNormal(
                     .zIndex(5f)
             )
 
-            // 完成选择
+            // 多选工具栏：直接贴在底部，不做悬浮
             AnimatedVisibility(
                 visible = selecting,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = -(48).dp),
+                    .zIndex(6f),
                 enter = slideInVertically(
                     initialOffsetY = { it * 2 },
                 ),
@@ -637,45 +655,89 @@ private fun ChatListNormal(
                     targetOffsetY = { it * 2 },
                 ),
             ) {
-                HorizontalFloatingToolbar(
-                    expanded = true,
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 3.dp,
+                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
                 ) {
-                    Tooltip(
-                        tooltip = {
-                            Text("Clear selection")
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                     ) {
+                        // 退出多选：贴最左的红色 X
                         IconButton(
                             onClick = {
                                 selecting = false
                                 selectedItems.clear()
                             }
                         ) {
-                            Icon(HugeIcons.Cancel01, null)
+                            Icon(
+                                imageVector = HugeIcons.Cancel01,
+                                contentDescription = "退出多选",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
                         }
-                    }
-                    Tooltip(
-                        tooltip = {
-                            Text("Select all")
-                        }
-                    ) {
+                        // 已选数量
+                        Text(
+                            text = selectedItems.size.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        // 单点 / 区间
                         IconButton(
                             onClick = {
-                                if (selectedItems.isNotEmpty()) {
-                                    selectedItems.clear()
-                                } else {
+                                rangeMode = !rangeMode
+                                rangeAnchorIndex = null
+                            }
+                        ) {
+                            Text(
+                                text = if (rangeMode) "区间" else "单点",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        // 往上全选：以最近点过的消息为起点
+                        IconButton(
+                            onClick = {
+                                val upTo = lastTouchedIndex ?: visibleNodes.lastIndex
+                                selectedItems.clear()
+                                for (i in 0..upTo) {
+                                    visibleNodes.getOrNull(i)?.let { selectedItems.add(it.id) }
+                                }
+                            }
+                        ) {
+                            Text(text = "↑", style = MaterialTheme.typography.titleMedium)
+                        }
+                        // 往下全选
+                        IconButton(
+                            onClick = {
+                                val from = lastTouchedIndex ?: 0
+                                selectedItems.clear()
+                                for (i in from until visibleNodes.size) {
+                                    visibleNodes.getOrNull(i)?.let { selectedItems.add(it.id) }
+                                }
+                            }
+                        ) {
+                            Text(text = "↓", style = MaterialTheme.typography.titleMedium)
+                        }
+                        // 全选 / 清空
+                        IconButton(
+                            onClick = {
+                                val allSelected = selectedItems.size == conversation.messageNodes.size
+                                selectedItems.clear()
+                                if (!allSelected) {
                                     selectedItems.addAll(conversation.messageNodes.map { it.id })
                                 }
                             }
                         ) {
-                            Icon(HugeIcons.CursorPointer01, null)
+                            Text(
+                                text = if (selectedItems.size == conversation.messageNodes.size) "清空" else "全选",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
                         }
-                    }
-                    Tooltip(
-                        tooltip = {
-                            Text("Confirm")
-                        }
-                    ) {
+                        // 导出所选（放最右）
                         FilledIconButton(
                             onClick = {
                                 selecting = false
@@ -685,26 +747,7 @@ private fun ChatListNormal(
                                 }
                             }
                         ) {
-                            Icon(HugeIcons.Tick01, null)
-                        }
-                    }
-                    if (!loading) {
-                        Tooltip(
-                            tooltip = {
-                                Text(stringResource(R.string.delete))
-                            }
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    showDeleteSelectedDialog = true
-                                },
-                                enabled = selectedItems.isNotEmpty(),
-                                colors = IconButtonDefaults.iconButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                            ) {
-                                Icon(HugeIcons.Delete01, null)
-                            }
+                            Icon(HugeIcons.Tick01, "导出所选")
                         }
                     }
                 }

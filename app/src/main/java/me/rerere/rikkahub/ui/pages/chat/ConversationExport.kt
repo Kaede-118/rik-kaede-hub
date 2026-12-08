@@ -67,6 +67,7 @@ import coil3.request.crossfade
 import me.rerere.ui.toast.ToastType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.datetime.toJavaLocalDateTime
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.MessageRole
@@ -78,8 +79,11 @@ import me.rerere.common.android.appTempFolder
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.tools.MemoryToolNames
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.EmojiPlaceholder
+import me.rerere.rikkahub.data.model.EmojiSegment
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.ui.components.message.ChatMessageAssistantAvatar
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.tools.toolDisplayName
@@ -178,6 +182,43 @@ fun ChatExportSheet(
                     )
                 }
 
+                // 复制为 Markdown：不落文件，直接进剪贴板
+                OutlinedCard(
+                    onClick = {
+                        // 复制是重活（图片要转 base64），放后台线程并且不让异常把界面带崩
+                        scope.launch {
+                            val result = runCatching {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    buildMarkdownText(conversation, selectedMessages, exportOptions)
+                                }
+                            }
+                            result.onSuccess { markdown ->
+                                runCatching {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                                        as android.content.ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("markdown", markdown)
+                                    )
+                                }
+                                toaster.show("已复制 Markdown", type = ToastType.Success)
+                            }.onFailure {
+                                it.printStackTrace()
+                                toaster.show("复制失败：${it.message}", type = ToastType.Error)
+                            }
+                            onDismissRequest()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ListItem(
+                        headlineContent = { Text("复制为 Markdown") },
+                        supportingContent = { Text("直接复制到剪贴板") },
+                        leadingContent = {
+                            Icon(HugeIcons.File02, contentDescription = null)
+                        }
+                    )
+                }
+
                 val imageSuccessMessage =
                     stringResource(id = R.string.chat_page_export_success, "Image")
                 OutlinedCard(
@@ -264,7 +305,42 @@ private fun exportToMarkdown(
 ) {
     val filename = "chat-export-${LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))}.md"
 
-    val sb = buildAnnotatedString {
+    val text = buildMarkdownText(conversation, messages, options)
+
+    try {
+        val dir = context.appTempFolder
+        val file = dir.resolve(filename)
+        if (!file.exists()) {
+            file.createNewFile()
+        } else {
+            file.delete()
+            file.createNewFile()
+        }
+        FileOutputStream(file).use {
+            it.write(text.toByteArray())
+        }
+
+        // Share the file
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        shareFile(context, uri, "text/markdown")
+
+    } catch (e: Exception) {
+        e.printStackTrace()
+    }
+}
+
+/**
+ * 生成导出用的 Markdown 文本（复制与另存共用同一份）。
+ */
+private fun buildMarkdownText(
+    conversation: Conversation,
+    messages: List<UIMessage>,
+    options: ExportOptions,
+): String = buildAnnotatedString {
         append("# ${conversation.title}\n\n")
         append("*Exported on ${LocalDateTime.now().toLocalString()}*\n\n")
 
@@ -368,33 +444,7 @@ private fun exportToMarkdown(
             append("---")
             appendLine()
         }
-    }
-
-    try {
-        val dir = context.appTempFolder
-        val file = dir.resolve(filename)
-        if (!file.exists()) {
-            file.createNewFile()
-        } else {
-            file.delete()
-            file.createNewFile()
-        }
-        FileOutputStream(file).use {
-            it.write(sb.toString().toByteArray())
-        }
-
-        // Share the file
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        shareFile(context, uri, "text/markdown")
-
-    } catch (e: Exception) {
-        e.printStackTrace()
-    }
-}
+}.toString()
 
 private suspend fun exportToImage(
     context: Context,
@@ -418,7 +468,13 @@ private suspend fun exportToImage(
                 ExportedChatImage(
                     conversation = conversation,
                     messages = messages,
-                    options = options
+                    options = options,
+                    assistantName = settings.assistants
+                        .firstOrNull { it.id == conversation.assistantId }
+                        ?.name
+                        ?.ifBlank { null } ?: "Assistant",
+                    assistant = settings.assistants
+                        .firstOrNull { it.id == conversation.assistantId }
                 )
             }
         }
@@ -462,7 +518,11 @@ data class ExportOptions(
 private fun ExportedChatImage(
     conversation: Conversation,
     messages: List<UIMessage>,
-    options: ExportOptions = ExportOptions()
+    options: ExportOptions = ExportOptions(),
+    /** 导出图里显示的助手名（不是模型名） */
+    assistantName: String = "Assistant",
+    /** 助手本体：用来渲染真实头像 */
+    assistant: me.rerere.rikkahub.data.model.Assistant? = null,
 ) {
     val navBackStack = remember { mutableStateListOf<NavKey>() }
     val navigator = Navigator(navBackStack)
@@ -513,18 +573,12 @@ private fun ExportedChatImage(
                         ExportedChatMessage(
                             message = message,
                             options = options,
-                            prevMessage = messages.getOrNull(index - 1)
+                            prevMessage = messages.getOrNull(index - 1),
+                            assistantName = assistantName,
+                            assistant = assistant,
                         )
                     }
 
-                    // Watermark
-                    Column {
-                        Text(
-                            text = stringResource(R.string.export_image_warning),
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        )
-                    }
                 }
             }
         }
@@ -536,7 +590,9 @@ private fun ExportedChatImage(
 private fun ExportedChatMessage(
     message: UIMessage,
     prevMessage: UIMessage? = null,
-    options: ExportOptions = ExportOptions()
+    options: ExportOptions = ExportOptions(),
+    assistantName: String = "Assistant",
+    assistant: me.rerere.rikkahub.data.model.Assistant? = null,
 ) {
     val parts = remember(message.parts, options.includeReasoning) {
         if (options.includeReasoning) message.parts else message.parts.filterNot { it is UIMessagePart.Reasoning }
@@ -545,13 +601,9 @@ private fun ExportedChatMessage(
     val context = LocalContext.current
     val settings = LocalSettings.current
     val model = message.modelId?.let { settings.findModelById(it) } ?: message.snapshotModel()
-    // Always show model icon for assistant messages in exported images
+    // 导出图里显示助手本人，而不是模型名
     val showModelIcon = message.role == MessageRole.ASSISTANT && prevMessage?.role == MessageRole.USER
-    val iconLabel = when {
-        model?.modelId?.isNotBlank() == true -> model.modelId
-        model?.displayName?.isNotBlank() == true -> model.displayName
-        else -> "AI"
-    }
+    val iconLabel = assistantName
     val groupedParts = remember(parts) { parts.groupMessageParts() }
     val messageContent: @Composable () -> Unit = {
         Column(
@@ -600,15 +652,60 @@ private fun ExportedChatMessage(
                         when (val part = block.part) {
                             is UIMessagePart.Text -> {
                                 if (part.text.isNotBlank()) {
+                                    // 正文按表情占位符切段，导出图里也能看到表情包
+                                    val emojiNames = remember(settings.emojis) {
+                                        settings.emojis.map { it.name }.toSet()
+                                    }
+                                    val textSegments = remember(part.text, emojiNames) {
+                                        EmojiPlaceholder.parse(part.text, emojiNames)
+                                    }
+                                    val renderContent: @Composable (Modifier) -> Unit = { textModifier ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            textSegments.forEach { segment ->
+                                                when (segment) {
+                                                    is EmojiSegment.Text -> {
+                                                        if (segment.text.isNotBlank()) {
+                                                            MarkdownBlock(
+                                                                content = segment.text,
+                                                                modifier = textModifier,
+                                                            )
+                                                        }
+                                                    }
+
+                                                    is EmojiSegment.Emoji -> {
+                                                        val entry = settings.emojis.firstOrNull {
+                                                            it.name == segment.name
+                                                        }
+                                                        if (entry != null) {
+                                                            AsyncImage(
+                                                                model = ImageRequest.Builder(context)
+                                                                    .data(
+                                                                        java.io.File(
+                                                                            context.filesDir,
+                                                                            "emoji/" + entry.fileName,
+                                                                        )
+                                                                    )
+                                                                    // 导出是软件绘制，不能带 hardware bitmap
+                                                                    .allowHardware(false)
+                                                                    .crossfade(false)
+                                                                    .build(),
+                                                                contentDescription = segment.name,
+                                                                modifier = Modifier
+                                                                    .sizeIn(maxHeight = 240.dp)
+                                                                    .clip(RoundedCornerShape(12.dp)),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                                         if (message.role == MessageRole.USER) {
                                             Card(
                                                 shape = MaterialTheme.shapes.medium,
                                             ) {
-                                                MarkdownBlock(
-                                                    content = part.text,
-                                                    modifier = Modifier.padding(8.dp)
-                                                )
+                                                renderContent(Modifier.padding(8.dp))
                                             }
                                         } else {
                                             if (settings.displaySetting.showAssistantBubble) {
@@ -618,15 +715,10 @@ private fun ExportedChatMessage(
                                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                                     )
                                                 ) {
-                                                    MarkdownBlock(
-                                                        content = part.text,
-                                                        modifier = Modifier.padding(8.dp)
-                                                    )
+                                                    renderContent(Modifier.padding(8.dp))
                                                 }
                                             } else {
-                                                MarkdownBlock(
-                                                    content = part.text,
-                                                )
+                                                renderContent(Modifier)
                                             }
                                         }
                                     }
@@ -663,21 +755,115 @@ private fun ExportedChatMessage(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(top = 8.dp)
         ) {
-            AutoAIIcon(
-                name = iconLabel,
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .size(36.dp)
-            )
+            // 用聊天里同一个头像组件，才能带上助手设置的真实头像
+            // 导出是软件绘制：图片头像必须 allowHardware(false)，否则 Canvas 直接抛异常
+            when (val avatarValue = assistant?.avatar) {
+                is me.rerere.rikkahub.data.model.Avatar.Image -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(avatarValue.url)
+                            .allowHardware(false)
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = assistantName,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .size(36.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape),
+                    )
+                }
+
+                is me.rerere.rikkahub.data.model.Avatar.Emoji -> {
+                    Text(
+                        text = avatarValue.content,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+
+                else -> {
+                    AutoAIIcon(
+                        name = assistantName,
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .size(36.dp)
+                    )
+                }
+            }
 
             Text(
                 text = iconLabel,
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 8.dp)
             )
+            Text(
+                text = message.createdAt.toJavaLocalDateTime().toLocalString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+    }
+    // 用户消息也带头像、名字和时间（右对齐）
+    if (message.role == MessageRole.USER) {
+        val userName = settings.displaySetting.userNickname.ifBlank { "User" }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = userName,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = message.createdAt.toJavaLocalDateTime().toLocalString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ExportAvatarImage(
+                avatar = settings.displaySetting.userAvatar,
+                name = userName,
+            )
         }
     }
     messageContent()
+}
+
+/**
+ * 导出图里的头像：图片型必须 allowHardware(false)，否则软件绘制会崩。
+ */
+@Composable
+private fun ExportAvatarImage(
+    avatar: me.rerere.rikkahub.data.model.Avatar?,
+    name: String,
+) {
+    val context = LocalContext.current
+    when (avatar) {
+        is me.rerere.rikkahub.data.model.Avatar.Image -> {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(avatar.url)
+                    .allowHardware(false)
+                    .crossfade(false)
+                    .build(),
+                contentDescription = name,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape),
+            )
+        }
+
+        is me.rerere.rikkahub.data.model.Avatar.Emoji -> {
+            Text(text = avatar.content, style = MaterialTheme.typography.titleLarge)
+        }
+
+        else -> {
+            AutoAIIcon(name = name, modifier = Modifier.size(36.dp))
+        }
+    }
 }
 
 @Composable
@@ -710,7 +896,7 @@ private fun ChainOfThoughtScope.ExportedReasoningStep(
         extra = if (duration > 0.seconds) {
             {
                 Text(
-                    text = duration.toString(DurationUnit.SECONDS, 1),
+                    text = duration.inWholeSeconds.toString(),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )

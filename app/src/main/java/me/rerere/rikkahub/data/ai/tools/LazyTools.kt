@@ -26,6 +26,14 @@ object LazyToolGroups {
         "settings", "plugin", "present", "phone",
     )
 
+    /**
+     * 常驻组：工具由 ChatService 直接挂进工具列表，不经过懒加载，
+     * 但 load_tools 仍然要能查到它们，否则会误报「未知分组」。
+     */
+    private val ALWAYS_ON_GROUPS = mapOf(
+        "usage" to listOf("usage_stats", "model_price"),
+    )
+
     @Volatile
     private var groupOfTool: Map<String, String> = emptyMap()
 
@@ -53,12 +61,14 @@ object LazyToolGroups {
         tools.filter { isActive(conversationKey, it.name) }
 
     fun markLoaded(conversationKey: String, group: String): List<String> {
+        // 常驻组本来就能用，只需要回一句「已可用」，不用真的登记加载
+        ALWAYS_ON_GROUPS[group]?.let { return it }
         val tools = catalog[group] ?: return emptyList()
         loaded.getOrPut(conversationKey) { mutableSetOf() }.add(group)
         return tools
     }
 
-    fun availableGroups(): Map<String, List<String>> = catalog
+    fun availableGroups(): Map<String, List<String>> = catalog + ALWAYS_ON_GROUPS
 
     fun clear(conversationKey: String) {
         loaded.remove(conversationKey)

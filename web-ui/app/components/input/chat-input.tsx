@@ -23,6 +23,7 @@ import { ReasoningPickerButton } from "~/components/input/reasoning-picker";
 import { SearchPickerButton } from "~/components/input/search-picker";
 import { McpPickerButton } from "~/components/input/mcp-picker";
 import { ExtensionPickerButton } from "~/components/input/extension-picker";
+import { EmojiPickerButton } from "~/components/input/emoji-picker";
 import { useSettingsStore } from "~/stores";
 import { Button } from "~/components/ui/button";
 import {
@@ -35,6 +36,8 @@ import { Textarea } from "~/components/ui/textarea";
 import { resolveFileUrl } from "~/lib/files";
 import { cn } from "~/lib/utils";
 import api from "~/services/api";
+import { emojiPlaceholder } from "~/lib/emoji";
+import { ImageViewer } from "~/components/message/image-viewer";
 import type { ConversationDto, UIMessagePart, UploadFilesResponseDto } from "~/types";
 
 export interface ChatInputProps {
@@ -229,6 +232,8 @@ function ChatInputInner({
   const [uploadMenuOpen, setUploadMenuOpen] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [dragActive, setDragActive] = React.useState(false);
+  // 点击附件胶囊里的图片时打开全屏查看器（方便确认要删哪张）
+  const [previewAttachmentUrl, setPreviewAttachmentUrl] = React.useState<string | null>(null);
   const dragDepthRef = React.useRef(0);
 
   const isEmpty = value.trim().length === 0 && attachments.length === 0;
@@ -237,8 +242,8 @@ function ChatInputInner({
   // 生成中也允许发送：后端 sendMessage 会把它放进消息队列，当前回复结束后自动派发，
   // 这才是手机端早就有、Web 端一直缺的「排队」入口
   const canSend = ready && !disabled && !isEmpty;
-  const canUpload =
-    ready && !disabled && !isGenerating && !uploading && !submitting;
+  // 生成中也允许添加附件：消息会进队列，下一轮带着图一起发
+  const canUpload = ready && !disabled && !uploading && !submitting;
   const canSwitchModel =
     ready && !disabled && !isGenerating && !uploading && !submitting;
   const canUseQuickMessage = ready && !disabled && !uploading && !submitting;
@@ -345,6 +350,25 @@ function ChatInputInner({
     [error, onValueChange],
   );
 
+  /**
+   * 选表情：输入框为空时直接发送（占位符就是整条消息），否则追加到正文末尾。
+   * setDraftText 同步写入 store，onSend 从 store 取 parts，不会漏掉刚写入的占位符。
+   */
+  const handlePickEmoji = React.useCallback(
+    (name: string) => {
+      const placeholder = emojiPlaceholder(name);
+      const hasContent = value.trim().length > 0 || attachments.length > 0;
+      if (!hasContent) {
+        onValueChange(placeholder);
+        void Promise.resolve(onSend());
+        return;
+      }
+      const needLineBreak = value.length > 0 && !value.endsWith("\n");
+      onValueChange(value + (needLineBreak ? "\n" : "") + placeholder);
+    },
+    [attachments.length, onSend, onValueChange, value],
+  );
+
   const handleQuickMessageSelect = React.useCallback(
     (content: string) => {
       if (!canUseQuickMessage || !content) {
@@ -379,19 +403,16 @@ function ChatInputInner({
   const handleKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       if (event.key !== "Enter") return;
-      if (isGenerating) return;
+      // 生成中不再直接拦截：回车要能把消息送进队列（排队 / 插话）
       if (event.nativeEvent.isComposing) return;
 
-      // 镜像逻辑：
-      // sendOnEnter = true: Enter 发送，Shift+Enter 换行
-      // sendOnEnter = false: Shift+Enter 发送，Enter 换行
-      const shouldSend = sendOnEnter ? !event.shiftKey : event.shiftKey;
-      if (!shouldSend) return;
+      // Web 固定「Enter 发送、Shift+Enter 换行」，不再跟随手机端的 sendOnEnter 设置
+      if (event.shiftKey) return;
 
       event.preventDefault();
       void handlePrimaryAction();
     },
-    [handlePrimaryAction, isGenerating, sendOnEnter],
+    [handlePrimaryAction],
   );
 
   const handleUploadInputChange = React.useCallback(
@@ -484,9 +505,8 @@ function ChatInputInner({
     [canUpload, uploadFiles],
   );
 
-  const sendHint = sendOnEnter
-    ? t("chat.send_hint_enter")
-    : t("chat.send_hint_newline");
+  // 与手机端解绑：Web 永远是 Enter 发送
+  const sendHint = t("chat.send_hint_enter");
   const placeholder = ready
     ? t("chat.placeholder_ready")
     : t("chat.placeholder_not_ready");
@@ -560,7 +580,15 @@ function ChatInputInner({
                 return (
                   <div
                     key={key}
-                    className="group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 px-2 py-1 text-xs"
+                    className={cn(
+                      "group inline-flex max-w-[220px] items-center gap-1 rounded-full border bg-background/80 px-2 py-1 text-xs",
+                      part.type === "image" && "cursor-zoom-in",
+                    )}
+                    onClick={
+                      part.type === "image"
+                        ? () => setPreviewAttachmentUrl(part.url)
+                        : undefined
+                    }
                   >
                     {part.type === "image" ? (
                       <img
@@ -574,7 +602,9 @@ function ChatInputInner({
                     <span className="truncate">{partLabel(part, t)}</span>
                     <button
                       className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                      onClick={async () => {
+                      onClick={async (event) => {
+                        // 点删除不要顺带打开图片查看器
+                        event.stopPropagation();
                         if (!ready || disabled || isGenerating || submitting)
                           return;
 
@@ -609,19 +639,35 @@ function ChatInputInner({
             </div>
           ) : null}
 
-          <Textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleTextChange}
-            onKeyDown={handleKeyDown}
-            onPaste={(event) => {
-                void handlePaste(event);
-              }}
-            placeholder={placeholder}
-            disabled={!ready || disabled}
-            className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 text-sm shadow-none focus-visible:ring-0"
-            rows={2}
-          />
+          {previewAttachmentUrl ? (
+            <ImageViewer
+              src={resolveFileUrl(previewAttachmentUrl)}
+              onClose={() => setPreviewAttachmentUrl(null)}
+            />
+          ) : null}
+
+          <div className="relative">
+            <Textarea
+              ref={textareaRef}
+              value={value}
+              onChange={handleTextChange}
+              onKeyDown={handleKeyDown}
+              onPaste={(event) => {
+                  void handlePaste(event);
+                }}
+              placeholder={placeholder}
+              disabled={!ready || disabled}
+              className="min-h-[64px] max-h-[200px] resize-none border-0 bg-transparent dark:bg-transparent p-2 pr-12 text-sm shadow-none focus-visible:ring-0"
+              rows={2}
+            />
+            {/* 表情按钮放输入框右上角 */}
+            <div className="absolute right-1 top-1">
+              <EmojiPickerButton
+                disabled={!canUseQuickMessage}
+                onPick={handlePickEmoji}
+              />
+            </div>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               <DropdownMenu

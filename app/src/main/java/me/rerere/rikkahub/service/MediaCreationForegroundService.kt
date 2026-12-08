@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.utils.NotificationIcon
+
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -152,7 +154,7 @@ class MediaCreationForegroundService : Service() {
 
     private fun buildNotification() =
         NotificationCompat.Builder(this, MEDIA_CREATION_NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_rikkahub)
+            .setSmallIcon(NotificationIcon.current())
             .setContentTitle(getString(R.string.media_creation_title))
             .setContentText(getString(R.string.media_creation_notification_running, activeRecords.size))
             .setContentIntent(sessionPendingIntent(this, activeRecords.values.last()))

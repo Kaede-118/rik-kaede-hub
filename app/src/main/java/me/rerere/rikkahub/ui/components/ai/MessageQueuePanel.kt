@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,17 +43,34 @@ internal fun MessageQueuePanel(
     onBeginEdit: (Uuid) -> QueuedMessage?,
     onFinishEdit: (Uuid, List<UIMessagePart>?) -> Unit,
     onResume: () -> Unit,
+    /** 立即插话：打断当前生成，把这一条提前发出去 */
+    onInterrupt: (Uuid) -> Unit = {},
 ) {
     var editing by remember { mutableStateOf<QueuedMessage?>(null) }
-    if (state.messages.isNotEmpty()) {
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("chat_message_queue"),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+    if (state.messages.isEmpty() && state.steering.isEmpty()) return
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("chat_message_queue"),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            // 已经插进本轮生成的消息：只做提示，不再提供编辑 / 撤回（内容已经进对话了）
+            if (state.steering.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        R.string.chat_page_queue_steering_count,
+                        state.steering.size,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+            }
+
+            if (state.messages.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = stringResource(
@@ -102,11 +120,23 @@ internal fun MessageQueuePanel(
                             )
                             TextButton(
                                 enabled = !message.isEditing,
+                                onClick = { onInterrupt(message.id) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.chat_page_queue_interrupt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                            TextButton(
+                                enabled = !message.isEditing,
                                 onClick = { editing = onBeginEdit(message.id) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
                             ) { Text(if (message.isEditing) stringResource(R.string.chat_page_queue_editing) else stringResource(R.string.edit)) }
                             TextButton(
                                 enabled = !message.isEditing,
                                 onClick = { onRemove(message.id) },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
                             ) { Text(stringResource(R.string.chat_page_queue_remove)) }
                         }
                     }

@@ -54,6 +54,10 @@ export interface ToolPart extends BaseMessagePart {
   input: string;
   output: UIMessagePart[];
   approvalState: ToolApprovalState;
+  /** 本地执行开始时间（ISO）；未执行/旧消息为空 */
+  startedAt?: string | null;
+  /** 本地执行结束时间（ISO）；未执行/旧消息为空 */
+  finishedAt?: string | null;
 }
 
 /**

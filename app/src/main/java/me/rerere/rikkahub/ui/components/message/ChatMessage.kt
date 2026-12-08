@@ -7,19 +7,25 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -34,12 +40,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import com.composables.icons.lucide.ChevronDown
+import com.composables.icons.lucide.ChevronUp
+import com.composables.icons.lucide.Lucide
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -50,19 +60,23 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -93,6 +107,10 @@ import me.rerere.rikkahub.ui.components.ui.toComposeColor
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.modifier.shimmer
 import me.rerere.rikkahub.ui.context.LocalSettings
+import me.rerere.rikkahub.data.emoji.EmojiManager
+import me.rerere.rikkahub.ui.components.message.tools.toolDisplayName
+import me.rerere.rikkahub.data.model.EmojiPlaceholder
+import me.rerere.rikkahub.data.model.EmojiSegment
 import me.rerere.rikkahub.ui.components.message.extractVideoCallArchiveSessionId
 import me.rerere.rikkahub.ui.components.message.VideoCallArchiveCard
 import me.rerere.rikkahub.ui.context.LocalWorkspaceId
@@ -108,6 +126,10 @@ import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.toMessageTimeString
 import me.rerere.rikkahub.utils.urlDecode
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toJavaLocalDateTime
 import me.rerere.ui.charts.ChartCard
 import me.rerere.ui.charts.ChartSpec
@@ -157,7 +179,11 @@ fun ChatMessage(
     renderCards: Boolean = true,
 ) {
     val message = node.messages[node.selectIndex]
-    val settings = LocalSettings.current.displaySetting
+    val fullSettings = LocalSettings.current
+    val settings = fullSettings.displaySetting
+    val knownEmojiNames = remember(fullSettings.emojis) {
+        fullSettings.emojis.map { it.name }.toSet()
+    }
     val chatFontFamily = LocalChatFontFamily.current ?: rememberChatFontFamily(settings)
     val textStyle = LocalTextStyle.current.copy(
         fontSize = LocalTextStyle.current.fontSize * settings.fontSizeRatio,
@@ -170,101 +196,317 @@ fun ChatMessage(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            // 长按整条消息 → 操作面板（文本区域仍优先给选择）
+            .combinedClickable(
+                onClick = {},
+                onLongClick = { showActionsSheet = true },
+            ),
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        // 生成中且还没有正文：等待态必须贴在工具块/正文下面。
+        // 统计行生成中会占位 48dp，等待态一旦排在它后面，就会出现一大段空白，
+        // 看起来像是工具块被甩去贴着上面的用户消息。
+        val showWaitingPlaceholder = loading &&
+            message.role == MessageRole.ASSISTANT &&
+            message.parts.none { it is UIMessagePart.Text }
+
         if (!message.parts.isEmptyUIMessage()) {
+            val isUserMessage = message.role == MessageRole.USER
+            val segments = remember(message.parts) { message.parts.toChatSegments() }
+            val contentSegments = segments.filterIsInstance<ChatSegment.Content>()
+            val allSteps = segments.filterIsInstance<ChatSegment.Tools>().flatMap { it.steps }
+
+            // SNS 式分段：每段正文单独一条「头像 + 署名 + 时间 + 气泡」，连续工具压成一行
+            CompositionLocalProvider(
+                LocalTextStyle provides textStyle,
+                LocalWorkspaceId provides assistant?.workspaceId?.toString(),
+            ) {
+                // 一条消息带 3 张以上图片时只显示第一张，后面用「+N」展开，免得刷屏
+                val totalImages = message.parts.count { it is UIMessagePart.Image }
+                var imagesExpanded by remember { mutableStateOf(false) }
+                // 当前渲染到第几张图片（按消息里出现的顺序，折叠时据此只放行第一张）
+                var imageOrdinal = 0
+
+                segments.forEachIndexed { segIndex, segment ->
+                    if (segment is ChatSegment.Tools) {
+                        // 只有工具、没有正文的助手消息（比如被插话打断）：补头像 + 名字，
+                        // 否则这条消息在视觉上没有归属
+                        // 只在「消息已结束、又没有正文」时补头（被插话打断的悬空工具块）；
+                        // 生成中由等待态带头像，这里补了会在正文出现后突然消失
+                        if (!isUserMessage && contentSegments.isEmpty() && segIndex == 0 && !loading) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                ChatMessageAssistantAvatar(
+                                    message = message,
+                                    loading = loading,
+                                    model = model,
+                                    assistant = assistant,
+                                )
+                                ChatMessageAuthorName(
+                                    message = message,
+                                    model = model,
+                                    assistant = assistant,
+                                    nickname = settings.userNickname,
+                                )
+                            }
+                        }
+                        // 与正文同缩进：左侧留出头像宽度，避免摘要行顶到最左
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            if (!isUserMessage) Spacer(Modifier.width(50.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                // 这一批工具后面还没有正文 → 说明是当前正在跑的批次，
+                                // 直接逐条展开显示；等正文出现后自动折叠回一行摘要
+                                val hasContentAfter = segments
+                                    .drop(segIndex + 1)
+                                    .any { it is ChatSegment.Content }
+                                MessageToolsSummary(
+                                    steps = segment.steps,
+                                    loading = loading,
+                                    assistant = assistant,
+                                    model = model,
+                                    onToolApproval = onToolApproval,
+                                    onToolAnswer = onToolAnswer,
+                                    startExpanded = loading && !hasContentAfter,
+                                )
+                            }
+                        }
+                    } else {
+                        val content = segment as ChatSegment.Content
+                        // 多图折叠：折叠时只渲染第一张图，其余图片不参与布局
+                        val isImagePart = content.part is UIMessagePart.Image
+                        val currentImageOrdinal =
+                            if (isImagePart) imageOrdinal.also { imageOrdinal += 1 } else null
+                        if (isImagePart && totalImages >= 3 && !imagesExpanded && currentImageOrdinal != 0) {
+                            return@forEachIndexed
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = if (isUserMessage) Arrangement.End else Arrangement.Start,
+                        ) {
+                            if (!isUserMessage) {
+                                ChatMessageAssistantAvatar(
+                                    message = message,
+                                    model = model,
+                                    assistant = assistant,
+                                    loading = loading,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = if (isUserMessage) Alignment.End else Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ChatMessageAuthorName(
+                                        message = message,
+                                        model = model,
+                                        assistant = assistant,
+                                        nickname = settings.userNickname,
+                                        timestampMs = if (isUserMessage) {
+                                            // 用户消息用创建时间，跟下方操作条保持一致
+                                            message.createdAt.toInstant(
+                                                kotlinx.datetime.TimeZone.currentSystemDefault()
+                                            ).toEpochMilliseconds()
+                                        } else {
+                                            // 助手消息每段用自己首次出现的真实时间
+                                            message.partTimestamps.getOrNull(content.index)
+                                                ?.takeIf { it > 0 }
+                                                ?: message.createdAt.toInstant(
+                                                    kotlinx.datetime.TimeZone.currentSystemDefault()
+                                                ).toEpochMilliseconds()
+                                        },
+                                    )
+
+                                }
+
+
+
+                                MessagePartsBlock(
+                                    assistant = assistant,
+                                    extraModeInjectionIds = extraModeInjectionIds,
+                                    messageDepth = messageDepth,
+                                    role = message.role,
+                                    parts = listOf(content.part),
+                                    annotations = message.annotations,
+                                    loading = loading,
+                                    isStreamingMessage = loading && message.finishedAt == null,
+                                    model = model,
+                                    onToolApproval = onToolApproval,
+                                    onToolAnswer = onToolAnswer,
+                                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                                    onUserMessageLongClick = { showActionsSheet = true },
+                                    renderCards = renderCards,
+                                    messageKey = node.id.toString(),
+                                )
+
+                                // 多图折叠的「+N / 收起」入口：折叠时第一张图后面显示 +N，
+                                // 展开后原来的 +N 位置和最后一张图后面都显示「收起」
+                                if (isImagePart && totalImages >= 3) {
+                                    val isFirstImage = currentImageOrdinal == 0
+                                    val isLastImage = currentImageOrdinal == totalImages - 1
+                                    when {
+                                        imagesExpanded && (isFirstImage || isLastImage) -> {
+                                            ChatMessageImageToggleChip(
+                                                text = "收起",
+                                                onClick = { imagesExpanded = false },
+                                            )
+                                        }
+
+                                        !imagesExpanded && isFirstImage -> {
+                                            ChatMessageImageToggleChip(
+                                                text = "+" + (totalImages - 1),
+                                                onClick = { imagesExpanded = true },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isUserMessage) {
+                                Spacer(Modifier.width(8.dp))
+                                ChatMessageUserAvatar(
+                                    message = message,
+                                    avatar = settings.userAvatar,
+                                    nickname = settings.userNickname,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                message.translation?.let { translation ->
+                    CollapsibleTranslationText(
+                        content = translation,
+                        onClickCitation = {}
+                    )
+                }
+            }
+        }
+
+        // 等待态紧跟助手内容（工具块/正文之后）：必须排在统计行占位之前，
+        // 否则生成中会空出 48dp，工具块看起来就不贴着助手气泡了
+        if (showWaitingPlaceholder) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.Start,
             ) {
                 ChatMessageAssistantAvatar(
                     message = message,
                     model = model,
                     assistant = assistant,
                     loading = loading,
-                    modifier = Modifier.weight(1f)
                 )
-                ChatMessageUserAvatar(
-                    message = message,
-                    avatar = settings.userAvatar,
-                    nickname = settings.userNickname,
-                    modifier = Modifier.weight(1f)
-                )
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    // 只留署名，不写「正在撰写」之类文字，视觉上安静一点
+                    ChatMessageAuthorName(
+                        message = message,
+                        model = model,
+                        assistant = assistant,
+                        nickname = settings.userNickname,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // 气泡里只放省略号动画
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                text = "•••",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        // 「等待模型响应」只指请求发出到开始出 token 这段；
+                        // 已经在思考/调工具时不算，文字放气泡外
+                        val waitingForModel = message.parts.none {
+                            it is UIMessagePart.Reasoning || it is UIMessagePart.Tool
+                        }
+                        if (waitingForModel) {
+                            Text(
+                                text = stringResource(R.string.chat_phase_waiting_response),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            )
+                        }
+                    }
+                }
             }
         }
-        CompositionLocalProvider(
-            LocalTextStyle provides textStyle,
-            LocalWorkspaceId provides assistant?.workspaceId?.toString(),
-        ) {
-            MessagePartsBlock(
-                assistant = assistant,
-                extraModeInjectionIds = extraModeInjectionIds,
-                messageDepth = messageDepth,
-                role = message.role,
+
+        if (!message.parts.isEmptyUIMessage()) {
+            // 生成中只有已经出正文才显示操作行，免得它挤在思考/省略号上面
+            val hasTextContent = message.parts.any {
+                it is UIMessagePart.Text && it.text.isNotBlank()
+            }
+            val showActions = if (loading) {
+                hasTextContent
+            } else {
+                !message.parts.isEmptyUIMessage()
+            }
+
+            val motionScheme = MaterialTheme.motionScheme
+            AnimatedVisibility(
+                visible = showActions,
+                enter = slideInVertically(motionScheme.defaultSpatialSpec()) { it / 2 } +
+                    fadeIn(motionScheme.defaultEffectsSpec()),
+                exit = slideOutVertically(motionScheme.fastSpatialSpec()) { it / 2 } +
+                    fadeOut(motionScheme.fastEffectsSpec())
+            ) {
+                Column(
+                    modifier = Modifier.animateContentSize()
+                ) {
+                    ChatMessageActionButtons(
+                        message = message,
+                        onlyEdit = lastMessage && loading && !message.parts.isEmptyUIMessage(),
+                        onRegenerate = onRegenerate,
+                        onEdit = onEdit,
+                        onImpersonate = onImpersonate,
+                        node = node,
+                        onUpdate = onUpdate,
+                        onOpenActionSheet = {
+                            showActionsSheet = true
+                        },
+                        onTranslate = onTranslate,
+                        onClearTranslation = onClearTranslation
+                    )
+                }
+            }
+
+            EditedFilesList(
                 parts = message.parts,
-                annotations = message.annotations,
-                loading = loading,
-                isStreamingMessage = loading && message.finishedAt == null,
-                model = model,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-                renderCards = renderCards,
-                messageKey = node.id.toString(),
+                assistant = assistant,
             )
 
-            message.translation?.let { translation ->
-                CollapsibleTranslationText(
-                    content = translation,
-                    onClickCitation = {}
-                )
+            ProvideTextStyle(textStyle) {
+                ChatMessageNerdLine(
+                message = message,
+                conversationCost = conversationCost,
+                generating = loading,
+            )
             }
-        }
-
-        val showActions = if (lastMessage) {
-            !loading
-        } else {
-            message.parts.isEmptyUIMessage().not()
-        }
-
-        val motionScheme = MaterialTheme.motionScheme
-        AnimatedVisibility(
-            visible = showActions,
-            enter = slideInVertically(motionScheme.defaultSpatialSpec()) { it / 2 } +
-                fadeIn(motionScheme.defaultEffectsSpec()),
-            exit = slideOutVertically(motionScheme.fastSpatialSpec()) { it / 2 } +
-                fadeOut(motionScheme.fastEffectsSpec())
-        ) {
-            Column(
-                modifier = Modifier.animateContentSize()
-            ) {
-                ChatMessageActionButtons(
-                    message = message,
-                    onRegenerate = onRegenerate,
-                    onEdit = onEdit,
-                    onImpersonate = onImpersonate,
-                    node = node,
-                    onUpdate = onUpdate,
-                    onOpenActionSheet = {
-                        showActionsSheet = true
-                    },
-                    onTranslate = onTranslate,
-                    onClearTranslation = onClearTranslation
-                )
-            }
-        }
-
-        EditedFilesList(
-            parts = message.parts,
-            assistant = assistant,
-        )
-
-        ProvideTextStyle(textStyle) {
-            ChatMessageNerdLine(message = message, conversationCost = conversationCost)
         }
 
     }
@@ -313,10 +555,159 @@ fun ChatMessage(
     }
 }
 
+/**
+ * 多图消息的「+N / 收起」小胶囊。
+ *
+ * 折叠态只显示第一张图，胶囊显示剩余张数；展开后同一位置与最后一张图后面各放一个「收起」。
+ */
+@Composable
+private fun ChatMessageImageToggleChip(
+    text: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
 // 思考链折叠时默认保留的尾部步骤数
 private const val COLLAPSED_VISIBLE_STEPS = 2
 
 @OptIn(FlowPreview::class)
+/** 手机端 SNS 分段：一段正文，或一组连续的工具调用 */
+private sealed interface ChatSegment {
+    data class Content(val part: UIMessagePart, val index: Int) : ChatSegment
+    data class Tools(val steps: List<ThinkingStep>) : ChatSegment
+}
+
+/** 按渲染顺序把 parts 切成段（复用 groupMessageParts 的分组规则） */
+private fun List<UIMessagePart>.toChatSegments(): List<ChatSegment> =
+    groupMessageParts().map { block ->
+        when (block) {
+            is MessagePartBlock.ContentBlock -> ChatSegment.Content(block.part, block.index)
+            is MessagePartBlock.ChartBlock -> ChatSegment.Content(block.tool, block.index)
+            is MessagePartBlock.ThinkingBlock -> ChatSegment.Tools(block.steps)
+        }
+    }
+
+/** 一行摘要文本：思考（×N）· 工具名 ×N，按出现顺序 */
+private fun summarizeThinkingSteps(steps: List<ThinkingStep>, loading: Boolean): String {
+    val chips = mutableListOf<String>()
+    var thinkingCount = 0
+    val order = mutableListOf<String>()
+    val counts = mutableMapOf<String, Int>()
+
+    steps.forEach { step ->
+        when (step) {
+            is ThinkingStep.ReasoningStep -> thinkingCount += 1
+            is ThinkingStep.ToolStep -> {
+                val label = toolDisplayName(step.tool.toolName, step.tool.input)
+                if (!counts.containsKey(label)) order.add(label)
+                counts[label] = (counts[label] ?: 0) + 1
+            }
+
+            is ThinkingStep.ServerToolStep -> {
+                val label = toolDisplayName(step.tool.toolName, step.tool.input)
+                if (!counts.containsKey(label)) order.add(label)
+                counts[label] = (counts[label] ?: 0) + 1
+            }
+        }
+    }
+
+    if (thinkingCount > 0) {
+        val label = if (loading) "思考中" else "思考"
+        chips.add(if (thinkingCount > 1) label + " ×" + thinkingCount else label)
+    }
+    order.forEach { label ->
+        val count = counts[label] ?: 1
+        chips.add(if (count > 1) label + " ×" + count else label)
+    }
+    return chips.joinToString(" · ")
+}
+
+/**
+ * 一批工具调用。
+ *
+ * 折叠时只占一行摘要（「思考 ×2 · 计算器」），点开直接是全部步骤，不再二次折叠；
+ * 等待审批的步骤必须展开显示，否则用户看不到审批按钮。
+ */
+@Composable
+private fun MessageToolsSummary(
+    steps: List<ThinkingStep>,
+    loading: Boolean,
+    assistant: Assistant?,
+    model: Model?,
+    onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)?,
+    onToolAnswer: ((toolCallId: String, String) -> Unit)?,
+    /** 点实时状态直接展开时用 */
+    startExpanded: Boolean = false,
+) {
+    if (steps.isEmpty()) return
+    val summary = remember(steps, loading) { summarizeThinkingSteps(steps, loading) }
+    // 只有一步思考时，直接用原生的「思考了 x 秒」步骤，点一次就能看正文
+    val singleReasoning = steps.size == 1 && steps[0] is ThinkingStep.ReasoningStep
+    val settings = LocalSettings.current
+    val isReasoningOnlyBlock = steps.fastAll { it is ThinkingStep.ReasoningStep }
+    ChainOfThought(
+        modifier = Modifier.animateContentSize(),
+        steps = steps,
+        summaryText = if (singleReasoning) null else summary,
+        initiallyExpanded = startExpanded,
+        // 折叠时按内容自适应宽度（只占「思考了 xx 秒」那么宽），展开后再铺满
+        collapsedAdaptiveWidth = true,
+        cardColors = CardDefaults.cardColors(
+            containerColor = customBubbleColor(
+                custom = settings.displaySetting.thinkingBubbleColor,
+                fallback = MaterialTheme.colorScheme.surfaceContainerHigh,
+                alpha = settings.displaySetting.bubbleOpacity,
+            ),
+        ),
+    ) { step ->
+        when (step) {
+            is ThinkingStep.ReasoningStep -> {
+                key(step.reasoning.createdAt) {
+                    ChatMessageReasoningStep(
+                        reasoning = step.reasoning,
+                        model = model,
+                        assistant = assistant,
+                        collapsedAdaptiveWidth = true,
+                    )
+                }
+            }
+
+            is ThinkingStep.ToolStep -> {
+                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                    ChatMessageToolStep(
+                        tool = step.tool,
+                        loading = loading && !step.tool.isExecuted,
+                        assistant = assistant,
+                        onToolApproval = onToolApproval,
+                        onToolAnswer = onToolAnswer,
+                    )
+                }
+            }
+
+            is ThinkingStep.ServerToolStep -> {
+                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                    ChatMessageServerToolStep(tool = step.tool)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MessagePartsBlock(
     assistant: Assistant?,
@@ -332,6 +723,8 @@ private fun MessagePartsBlock(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onUserMessageClick: (() -> Unit)? = null,
+    // 用户气泡自己消费了点击，长按必须由气泡自己转给消息操作面板
+    onUserMessageLongClick: (() -> Unit)? = null,
     messageKey: String = "",
     renderCards: Boolean = true,
 ) {
@@ -457,7 +850,8 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {
-                        val textContent = @Composable {
+                        // 按传入的文本渲染（表情切块后每段单独走一遍同样的气泡逻辑）
+                        val renderText: @Composable (String) -> Unit = { segmentText ->
                             if (role == MessageRole.USER) {
                                 val materialMode = LocalMaterialMode.current
                                 val isGlassBubble = materialMode.isGlass
@@ -467,8 +861,8 @@ private fun MessagePartsBlock(
                                     alpha = settings.displaySetting.bubbleOpacity,
                                 )
                                 Surface(
+                                    // 头像已经挪到内容区外侧，这里不再需要为头像让位
                                     modifier = Modifier
-                                        .padding(start = 24.dp)
                                         .animateContentSize()
                                         .themeBubbleBorder(
                                             color = settings.displaySetting.bubbleBorderColor,
@@ -483,9 +877,13 @@ private fun MessagePartsBlock(
                                         materialMode.isTranslucent -> userBubbleColor.copy(alpha = userBubbleColor.alpha * 0.72f)
                                         else -> userBubbleColor
                                     },
-                                    onClick = { onUserMessageClick?.invoke() },
                                 ) {
-                                    Box {
+                                    Box(
+                                        modifier = Modifier.combinedClickable(
+                                            onClick = { onUserMessageClick?.invoke() },
+                                            onLongClick = { onUserMessageLongClick?.invoke() },
+                                        )
+                                    ) {
                                         BubbleBackgroundImage(
                                             path = settings.displaySetting.userBubbleImagePath,
                                             overlayColor = if (settings.displaySetting.bubbleImageOverlayEnabled) {
@@ -523,7 +921,7 @@ private fun MessagePartsBlock(
                                         Column(modifier = Modifier.padding(6.dp)) {
                                             MarkdownBlock(
                                                 content = displayStRegexedText(
-                                                    raw = part.text,
+                                                    raw = segmentText,
                                                     scripts = stRegexScripts,
                                                     assistant = assistant,
                                                     scope = AssistantAffectScope.USER,
@@ -606,7 +1004,7 @@ private fun MessagePartsBlock(
                                             Column(modifier = Modifier.padding(6.dp)) {
                                                 MarkdownBlock(
                                                     content = displayStRegexedText(
-                                                        raw = part.text,
+                                                        raw = segmentText,
                                                         scripts = stRegexScripts,
                                                         assistant = assistant,
                                                         scope = AssistantAffectScope.ASSISTANT,
@@ -626,7 +1024,7 @@ private fun MessagePartsBlock(
                                 } else {
                                     MarkdownBlock(
                                         content = displayStRegexedText(
-                                            raw = part.text,
+                                            raw = segmentText,
                                             scripts = stRegexScripts,
                                             assistant = assistant,
                                             scope = AssistantAffectScope.ASSISTANT,
@@ -656,14 +1054,47 @@ private fun MessagePartsBlock(
                         val archiveSessionId = remember(part.text) {
                             extractVideoCallArchiveSessionId(part.text)
                         }
+                        // 只有真实存在的表情才切段；代码块里的占位符原样保留
+                        val knownEmojiNames = remember(settings.emojis) {
+                            settings.emojis.map { it.name }.toSet()
+                        }
+                        val emojiSegments = remember(part.text, knownEmojiNames) {
+                            EmojiPlaceholder.parse(part.text, knownEmojiNames)
+                        }
+                        val hasEmoji = emojiSegments.any { it is EmojiSegment.Emoji }
                         if (archiveSessionId != null) {
                             VideoCallArchiveCard(sessionId = archiveSessionId)
-                        } else if (loading) {
-                            textContent()
-                        } else {
-                            SelectionContainer {
-                                textContent()
+                        } else if (hasEmoji) {
+                            // 正文按占位符切段：文本段各自一个气泡，表情图独立于气泡之外
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalAlignment = if (role == MessageRole.USER) Alignment.End else Alignment.Start,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                emojiSegments.forEachIndexed { index, segment ->
+                                    when (segment) {
+                                        is EmojiSegment.Text -> {
+                                            val visible = segment.text.trim()
+                                            if (visible.isNotEmpty()) {
+                                                key(index) {
+                                                    // 气泡里的文本不允许直接选中：长按留给操作菜单
+                                                    renderText(visible)
+                                                }
+                                            }
+                                        }
+
+                                        is EmojiSegment.Emoji -> key(index) {
+                                            ChatMessageEmoji(
+                                                name = segment.name,
+                                                alignEnd = role == MessageRole.USER,
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                        } else {
+                            // 气泡里的文本不允许直接选中：长按留给操作菜单
+                            renderText(part.text)
                         }
                     }
                     is UIMessagePart.Video -> {
@@ -692,12 +1123,18 @@ private fun MessagePartsBlock(
                                     .shimmer(isLoading = true)
                             )
                         } else {
+                            // 缩略图按原图比例完整显示：宽度约占半屏，超长图只限高、不裁切
+                            val halfScreenHeight =
+                                (LocalConfiguration.current.screenHeightDp / 2).dp
                             ZoomableAsyncImage(
                                 model = part.url,
                                 contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                alignment = Alignment.TopCenter,
                                 modifier = Modifier
                                     .clip(MaterialTheme.shapes.large)
-                                    .height(72.dp)
+                                    .fillMaxWidth(0.5f)
+                                    .heightIn(max = halfScreenHeight)
                             )
                         }
                     }
@@ -976,4 +1413,61 @@ private fun displayStRegexedText(
         userName = userName,
         conversationId = TavernRuntimeManager.activeConversationId,
     )
+}
+
+/**
+ * 消息正文里的一个表情。
+ *
+ * 表情图片存在应用私有目录，按设置里的元数据查文件名后直接用 Coil 加载；
+ * 找不到对应名字时退回显示原始占位符文本，避免内容凭空消失。
+ *
+ * @param name     占位符里的表情名
+ * @param alignEnd 用户消息右对齐，助手消息左对齐
+ */
+@Composable
+private fun ChatMessageEmoji(name: String, alignEnd: Boolean) {
+    val settings = LocalSettings.current
+    val context = LocalContext.current
+    val entry = settings.emojis.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    if (entry == null) {
+        Text(
+            text = EmojiPlaceholder.placeholder(name),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+        )
+        return
+    }
+    val file = remember(entry.fileName) {
+        java.io.File(context.filesDir, EmojiManager.DIR_NAME + "/" + entry.fileName)
+    }
+    // 软渲染场景（导出长图、WebView 内）画不了 hardware bitmap，必须显式关掉
+    val request = remember(file) {
+        ImageRequest.Builder(context)
+            .data(file)
+            .allowHardware(false)
+            .crossfade(false)
+            .build()
+    }
+    // 和图片附件一样：点表情也能进全屏查看器
+    var showViewer by remember { mutableStateOf(false) }
+    AsyncImage(
+        model = request,
+        contentDescription = name,
+        contentScale = ContentScale.Fit,
+        modifier = Modifier
+            .fillMaxWidth(0.5f)
+            .heightIn(max = 240.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { showViewer = true },
+    )
+    if (showViewer) {
+        me.rerere.rikkahub.ui.components.ui.ImagePreviewDialog(
+            images = listOf(file.absolutePath),
+            onDismissRequest = { showViewer = false },
+        )
+    }
 }

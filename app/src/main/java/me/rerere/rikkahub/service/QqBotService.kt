@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.service
 
+import me.rerere.rikkahub.utils.NotificationIcon
+
 import android.app.Notification
 import android.app.Service
 import android.content.Context
@@ -437,7 +439,7 @@ class QqBotService : Service(), KoinComponent {
         val notification: Notification = NotificationCompat.Builder(this, CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID)
             .setContentTitle(getString(R.string.qq_bot_notification_running_title))
             .setContentText(getString(R.string.qq_bot_notification_running_text))
-            .setSmallIcon(R.drawable.ic_stat_rikkahub)
+            .setSmallIcon(NotificationIcon.current())
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .build()
@@ -457,7 +459,7 @@ class QqBotService : Service(), KoinComponent {
             val notification = NotificationCompat.Builder(this, CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID)
                 .setContentTitle(getString(R.string.qq_bot_notification_disconnected_title))
                 .setContentText(getString(R.string.qq_bot_notification_disconnected_text))
-                .setSmallIcon(R.drawable.ic_stat_rikkahub)
+                .setSmallIcon(NotificationIcon.current())
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .build()

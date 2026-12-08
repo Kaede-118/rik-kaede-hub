@@ -642,6 +642,7 @@ private fun ChatPageContent(
                     state = inputState,
                     messageQueue = messageQueue,
                     onRemoveQueuedMessage = vm::removeQueuedMessage,
+                    onInterruptQueuedMessage = vm::interruptQueuedMessage,
                     onBeginEditQueuedMessage = vm::beginEditQueuedMessage,
                     onFinishEditQueuedMessage = vm::finishEditQueuedMessage,
                     onResumeMessageQueue = vm::resumeMessageQueue,
@@ -651,6 +652,8 @@ private fun ChatPageContent(
                     chatModel = currentChatModel,
                     hazeState = hazeState,
                     completionProviders = completionProviders,
+                    // 发送栏第二行平铺的附件入口（拍照 / 图片 / 草图 / 文件）
+                    attachActions = attachmentPickerActions,
                     onCancelClick = {
                         vm.stopGeneration()
                     },

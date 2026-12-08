@@ -192,15 +192,8 @@ private fun ReasoningContent(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // 流式生成期间不启用 SelectionContainer，避免 selectable 列表并发修改导致的
-        // ConcurrentModificationException（详见 ChatMessage.kt 文本块同样处理）。
-        if (loading) {
-            reasoningContent()
-        } else {
-            SelectionContainer {
-                reasoningContent()
-            }
-        }
+        // 思考内容同样不允许直接选中：长按留给消息操作菜单
+        reasoningContent()
     }
 }
 
@@ -235,7 +228,8 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
                 Text(
                     text = stringResource(
                         R.string.deep_thinking_seconds,
-                        state.duration.toDouble(DurationUnit.SECONDS).toFloat()
+                        // 整数秒：小数位每秒都在变，看着抖
+                        state.duration.inWholeSeconds.toFloat()
                     ),
                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
                     color = MaterialTheme.colorScheme.secondary,
@@ -246,7 +240,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
         extra = {
             if (showThinkingTitle && state.duration > 0.seconds) {
                 Text(
-                    text = state.duration.toString(DurationUnit.SECONDS, 1),
+                    text = state.duration.inWholeSeconds.toString(),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = chatFontFamily),
                     color = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.shimmer(isLoading = loading),

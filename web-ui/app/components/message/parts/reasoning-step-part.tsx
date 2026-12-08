@@ -83,18 +83,21 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
     setExpandState(nextExpanded ? ReasoningCardState.Expanded : ReasoningCardState.Collapsed);
   };
 
+  // 多步工具调用时 finishedAt 会在第一步就写上，生成中必须忽略它、改用当前时间，
+  // 否则时长会停在某个值上、还来回跳
+  const durationEnd = loading ? undefined : reasoning.finishedAt;
   const [duration, setDuration] = React.useState<number | null>(
-    () => formatDuration(reasoning.createdAt, reasoning.finishedAt),
+    () => formatDuration(reasoning.createdAt, durationEnd),
   );
 
   React.useEffect(() => {
-    setDuration(formatDuration(reasoning.createdAt, reasoning.finishedAt));
+    setDuration(formatDuration(reasoning.createdAt, durationEnd));
     if (!loading) return;
     const id = setInterval(() => {
-      setDuration(formatDuration(reasoning.createdAt, reasoning.finishedAt));
-    }, 100);
+      setDuration(formatDuration(reasoning.createdAt, undefined));
+    }, 250);
     return () => clearInterval(id);
-  }, [loading, reasoning.createdAt, reasoning.finishedAt]);
+  }, [loading, reasoning.createdAt, durationEnd]);
 
   const preview = expandState === ReasoningCardState.Preview;
 
@@ -118,13 +121,14 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
             {showThinkingTitle
               ? thinkingTitle
               : duration !== null
-                ? t("message_parts.thinking_seconds", { seconds: duration.toFixed(1) })
+                // 整数秒：小数位每秒都在变，看起来抖
+        ? t("message_parts.thinking_seconds", { seconds: Math.round(duration) })
                 : t("message_parts.deep_thinking")}
           </span>
         }
         extra={
           showThinkingTitle && duration !== null
-            ? <span className="text-muted-foreground text-xs">{duration.toFixed(1)}s</span>
+            ? <span className="text-muted-foreground text-xs">{Math.round(duration)}s</span>
             : undefined
         }
         contentVisible={expandState !== ReasoningCardState.Collapsed}

@@ -19,7 +19,19 @@ object AppIconSwitcher {
         AppIcon.GOOGLE to "me.rerere.rikkahub.IconGoogle",
     )
 
+    /** 当前启用的 launcher alias 是否已经是这个主题 */
+    fun isApplied(context: Context, icon: AppIcon): Boolean {
+        val target = aliasNames[icon] ?: return false
+        return runCatching {
+            context.packageManager.getComponentEnabledSetting(
+                ComponentName(context.packageName, target),
+            ) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        }.getOrDefault(false)
+    }
+
     fun apply(context: Context, icon: AppIcon) {
+        // 记住选择：通知图标在设置流还没加载完时也要能取到正确主题
+        NotificationIcon.remember(context, icon)
         val pm = context.packageManager
         val target = aliasNames[icon] ?: return
         pm.setComponentEnabledSetting(

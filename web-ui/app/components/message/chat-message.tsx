@@ -15,6 +15,7 @@ import {
   Ellipsis,
   Layers,
   FileDown,
+  LoaderCircle,
   GitFork,
   Package,
   Pencil,
@@ -49,10 +50,13 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover";
 import { ChatMessageAnnotationsRow } from "./chat-message-annotations";
-import { ChatMessageAvatarRow } from "./chat-message-avatar-row";
+import { ChatMessageAvatar, ChatMessageName } from "./chat-message-avatar-row";
 import { ChatMessageEditedFiles, extractEditedFiles } from "./chat-message-edited-files";
 import { WorkspaceFileProvider } from "./workspace-file-preview";
 import { MessageParts } from "./message-part";
+import { MessageToolsRow } from "./message-tools-row";
+import { buildMessageSegments } from "./message-segments";
+import { EmojiImage } from "./emoji-image";
 
 interface ChatMessageProps {
   node: MessageNodeDto;
@@ -130,6 +134,8 @@ function hasEditableContent(parts: UIMessagePart[]): boolean {
   );
 }
 
+
+
 function formatNumber(value: number): string {
   return new Intl.NumberFormat().format(value);
 }
@@ -153,6 +159,8 @@ interface NerdStats {
   cacheHitRate: number | null;
   ttftMs: number | null;
   durationMs: number | null;
+  /** 整轮总耗时：从创建到最终完成（含多次工具调用），durationMs 只是最后一次请求 */
+  totalDurationMs: number | null;
   tps: number | null;
 }
 
@@ -178,6 +186,8 @@ function getNerdStats(
       : null;
   // 旧消息没有记录生成耗时，退回用创建到完成的总时长估算
   const durationMs = generationTimeMs ?? getDurationMs(createdAt, finishedAt);
+  // 整轮总耗时：多步工具调用时和单次请求耗时差别很大
+  const totalDurationMs = getDurationMs(createdAt, finishedAt);
   const tps =
     durationMs && durationMs > 0 && usage.completionTokens > 0
       ? usage.completionTokens / (durationMs / 1000)
@@ -192,6 +202,7 @@ function getNerdStats(
     cacheHitRate,
     ttftMs: message.ttftMs ?? null,
     durationMs: durationMs && durationMs > 0 ? durationMs : null,
+    totalDurationMs: totalDurationMs && totalDurationMs > 0 ? totalDurationMs : null,
     tps,
   };
 }
@@ -399,6 +410,8 @@ const ChatMessageActionsRow = React.memo(({
     (message.role === "USER" || message.role === "ASSISTANT") &&
     hasEditableContent(message.parts);
   const actionDisabled = loading || switchingBranch || regenerating || deleting || forking;
+  // 编辑不受 loading 限制：生成中点它就是要打断当前回复
+  const editDisabled = switchingBranch || regenerating || deleting || forking;
 
   return (
     <div
@@ -424,7 +437,7 @@ const ChatMessageActionsRow = React.memo(({
       {canEdit && (
         <Button
           aria-label={t("chat_message.edit_message")}
-          disabled={actionDisabled}
+          disabled={editDisabled}
           onClick={() => {
             void onEdit?.(message);
           }}
@@ -548,25 +561,64 @@ const ChatMessageActionsRow = React.memo(({
   );
 });
 
+/** 首字之前的等待文案；超过 10 秒补一句说明，但不假装知道精确阶段 */
+const WaitingForModelText = React.memo(() => {
+  const { t } = useTranslation("page");
+  const [seconds, setSeconds] = React.useState(0);
+
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <span className="text-muted-foreground">
+      {seconds >= 10
+        ? t("conversations.waiting.response_slow", { seconds })
+        : t("conversations.waiting.response", { seconds })}
+    </span>
+  );
+});
+
 const ChatMessageNerdLineRow = React.memo(({
   message,
   alignRight,
   contextLength,
   conversationCost,
+  generating = false,
 }: {
   message: MessageDto;
   alignRight: boolean;
   contextLength?: number | null;
   /** 会话累计到本条消息为止的总成本（元） */
   conversationCost?: number | null;
+  /** 这条消息是否还在生成：生成中占位，避免统计反复出现 */
+  generating?: boolean;
 }) => {
   const { t } = useTranslation("message");
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
   const costSetting = useSettingsStore((state) => state.settings?.costSetting);
 
-  if (!displaySetting?.showTokenUsage || !message.usage) {
-    return null;
+  if (!displaySetting?.showTokenUsage) return null;
+  if (generating) {
+    const parts = message.parts;
+    const lastPart = parts[parts.length - 1];
+    // 只有消息还是空的、或工具刚跑完还没开始下一步，才算「等待模型响应」；
+    // 思考、输出正文、工具执行中都由内容表达进度
+    const awaitingModel =
+      parts.length === 0 ||
+      (lastPart?.type === "tool" && lastPart.output.length > 0);
+    // 占位区就是统计行的位置：高度一致（49px），完成后原位淡入统计，不会抽一下
+    return (
+      <div className="flex min-h-[49px] w-full items-center justify-center gap-2 text-[11px]">
+        <span className="flex size-7 items-center justify-center rounded-full bg-muted">
+          <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" />
+        </span>
+        {awaitingModel ? <WaitingForModelText /> : null}
+      </div>
+    );
   }
+  if (!message.usage) return null;
 
   const stats = getNerdStats(message, message.usage, contextLength);
   // 单轮成本：按当前单价估算；未配置单价时不显示
@@ -659,6 +711,14 @@ const ChatMessageNerdLineRow = React.memo(({
     });
   }
 
+  if (stats.totalDurationMs !== null) {
+    chips.push({
+      key: "total_duration",
+      icon: <Clock3 className="size-3" />,
+      label: "总耗时 " + (stats.totalDurationMs / 1000).toFixed(1) + "s",
+    });
+  }
+
   const contextWindow =
     contextLength && contextLength > 0
       ? t("chat_message.context_window", {
@@ -668,10 +728,17 @@ const ChatMessageNerdLineRow = React.memo(({
         })
       : formatNumber(stats.contextTokens);
 
-  // 与手机端一致：上下文及其后的指标固定从第二行开始
-  const secondLineKeys = new Set(["context", "ttft", "speed", "duration"]);
-  const firstLine = chips.filter((item) => !secondLineKeys.has(item.key));
-  const secondLine = chips.filter((item) => secondLineKeys.has(item.key));
+  // 三行固定分组，与手机端一致：
+  // ① 步数 / 输入 / 输出 ② 缓存 / 成本 ③ 上下文 / 首字 / 速度 / 时长
+  const lineKeys: string[][] = [
+    ["steps", "prompt", "completion"],
+    ["cache", "cost"],
+    ["context", "ttft", "speed", "duration", "total_duration"],
+  ];
+  // 整行为空的组直接跳过，避免缓存或成本缺失时多出一行空白
+  const lines = lineKeys
+    .map((keys) => chips.filter((item) => keys.includes(item.key)))
+    .filter((items) => items.length > 0);
 
   const renderChips = (items: typeof chips) =>
     items.map((item) => (
@@ -685,27 +752,20 @@ const ChatMessageNerdLineRow = React.memo(({
     <Popover>
       <PopoverTrigger asChild>
         <button
-          className="flex w-full flex-col gap-1 rounded-md text-left text-[11px] text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+          className="animate-in fade-in-0 flex min-h-[49px] w-full flex-col gap-0.5 rounded-md text-left text-[11px] text-muted-foreground/50 duration-300 transition-colors hover:text-muted-foreground"
           type="button"
         >
-          <span
-            className={cn(
-              "flex w-full flex-wrap items-center gap-x-3 gap-y-1",
-              alignRight ? "justify-end" : "justify-start",
-            )}
-          >
-            {renderChips(firstLine)}
-          </span>
-          {secondLine.length > 0 ? (
+          {lines.map((items, index) => (
             <span
               className={cn(
                 "flex w-full flex-wrap items-center gap-x-3 gap-y-1",
                 alignRight ? "justify-end" : "justify-start",
               )}
+              key={index}
             >
-              {renderChips(secondLine)}
+              {renderChips(items)}
             </span>
-          ) : null}
+          ))}
         </button>
       </PopoverTrigger>
       <PopoverContent align={alignRight ? "end" : "start"} className="w-72 p-3 text-xs" side="top">
@@ -885,23 +945,59 @@ export const ChatMessage = React.memo(({
   conversationCost,
   workspaceId,
 }: ChatMessageProps) => {
+  const { t, i18n } = useTranslation("message");
   const isUser = message.role === "USER";
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
   const editedFiles = React.useMemo(() => extractEditedFiles(message), [message.parts]);
-  // 思考块与正文分开渲染：思考和工具调用同属 thinking 区，一起放气泡外；
-  // 只有正文进气泡。r 和 tool 分开拆会让「思考步骤」和「工具调用」断成两块。
-  const reasoningParts = React.useMemo(
-    () => message.parts.filter((part) => part.type === "reasoning" || part.type === "tool"),
-    [message.parts],
+  // SNS 式分段：每段正文单独成块（头像 + 名字 + 时间），连续工具调用压成一行摘要
+  const settingsEmojis = useSettingsStore((state) => state.settings?.emojis);
+  const knownEmojiNames = React.useMemo(
+    () => new Set((settingsEmojis ?? []).map((entry) => entry.name)),
+    [settingsEmojis],
   );
-  const contentParts = React.useMemo(
-    () => message.parts.filter((part) => part.type !== "reasoning" && part.type !== "tool"),
-    [message.parts],
+  const segments = React.useMemo(
+    () => buildMessageSegments(message, knownEmojiNames),
+    [message, knownEmojiNames],
   );
+  // SNS 式多图折叠：三张以上图片默认只显示第一张，其余用「+N」展开
+  const imageOrdinalBySegment = React.useMemo(() => {
+    const map = new Map<number, number>();
+    let ordinal = 0;
+    segments.forEach((segment, index) => {
+      if (segment.kind === "text" && segment.part.type === "image") {
+        map.set(index, ordinal);
+        ordinal += 1;
+      }
+    });
+    return map;
+  }, [segments]);
+  const totalImages = imageOrdinalBySegment.size;
+  const [imagesExpanded, setImagesExpanded] = React.useState(false);
   // 助手消息是否套气泡：跟手机端同一个开关，未配置时默认开启
   const showAssistantBubble = !isUser && displaySetting?.showAssistantBubble !== false;
   const hasMessageContent = message.parts.some(hasRenderablePart);
-  const showActions = isLastMessage ? !loading : hasMessageContent;
+  // 只有出现正文段才算「有内容」；等待首 token 时气泡里放省略号动画
+  const contentSegments = React.useMemo(
+    () => segments.filter((segment) => segment.kind !== "tools"),
+    [segments],
+  );
+  const toolSteps = React.useMemo(
+    () =>
+      segments.flatMap((segment) =>
+        segment.kind === "tools" ? segment.steps : [],
+      ),
+    [segments],
+  );
+  const hasContentSegment = contentSegments.length > 0;
+  // 有思考/工具步骤说明模型已经在干活，不算「等待模型响应」
+  const hasThinkingOrTools = segments.some((segment) => segment.kind === "tools");
+
+  // 生成中也显示操作行：等待首 token 时用户要能点编辑打断并改文本
+  const showActions = hasContentSegment
+    ? isLastMessage
+      ? !loading || hasMessageContent
+      : hasMessageContent
+    : false;
   const citationUrlMap = React.useMemo(() => buildCitationUrlMap(message.parts), [message.parts]);
   const handleClickCitation = React.useCallback(
     (citationId: string) => {
@@ -918,85 +1014,234 @@ export const ChatMessage = React.memo(({
 
   return (
     <div
-      className={cn("flex flex-col gap-2", isUser ? "items-end" : "items-start")}
+      className="flex w-full flex-col gap-1"
       data-message-role={message.role.toLowerCase()}
       data-message-loading={loading || undefined}
     >
-      <div className="flex w-full flex-col gap-1.5">
-        <ChatMessageAvatarRow
-          message={message}
-          hasMessageContent={hasMessageContent}
-          loading={loading}
-          assistant={assistant}
-          model={model}
-        />
-
-        <WorkspaceFileProvider workspaceId={workspaceId ?? null} files={editedFiles}>
-          {reasoningParts.length > 0 ? (
-            <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
-              <div className={cn(isUser || showAssistantBubble ? "max-w-[85%]" : "w-full")}>
-                <MessageParts
-                  parts={reasoningParts}
-                  loading={loading}
-                  onToolApproval={onToolApproval}
-                  onClickCitation={handleClickCitation}
-                />
+      <WorkspaceFileProvider workspaceId={workspaceId ?? null} files={editedFiles}>
+        {segments.map((segment, index) => {
+          // 工具段：保持时间轴上的原始位置，只显示一行摘要（点开看该段详情）
+          if (segment.kind === "tools") {
+            // 只有工具、没有正文的助手消息（例如被插话打断）也要有头像和名字，
+            // 否则这条消息在视觉上没有归属
+            // 只在「消息已结束、又没有正文」时补头（例如被插话打断）；
+            // 生成中会由等待态带头像，这里再补一次会在正文出现后突然消失
+            const needsHeader = !isUser && contentSegments.length === 0 && index === 0 && !loading;
+            return (
+              <div key={"tools-" + index} className="flex w-full flex-col gap-0.5">
+                {needsHeader ? (
+                  <div className="flex items-center gap-2">
+                    <ChatMessageAvatar
+                      message={message}
+                      hasMessageContent={hasMessageContent}
+                      loading={loading}
+                      assistant={assistant}
+                      model={model}
+                    />
+                    <ChatMessageName message={message} assistant={assistant} model={model} />
+                  </div>
+                ) : null}
+                <div
+                  className={cn(
+                    "flex w-full",
+                    // 和正文气泡对齐：让出头像列（size-12 + gap-2）
+                    isUser ? "justify-end pr-14" : "justify-start pl-14",
+                  )}
+                >
+                  <div className="min-w-0 max-w-[85%] flex-1">
+                    <MessageToolsRow
+                      autoOpen={
+                        loading &&
+                        !segments.slice(index + 1).some((item) => item.kind !== "tools")
+                      }
+                      loading={loading}
+                      onToolApproval={onToolApproval}
+                      steps={segment.steps}
+                    />
+                  </div>
+                </div>
               </div>
-            </div>
-          ) : null}
+            );
+          }
 
-          {contentParts.length > 0 ? (
-            <div className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}>
+          const imageOrdinal = imageOrdinalBySegment.get(index);
+          const isImageSegment = imageOrdinal !== undefined;
+          // 折叠时只保留第一张图，其余图片段直接不渲染
+          if (isImageSegment && totalImages >= 3 && !imagesExpanded && imageOrdinal !== 0) {
+            return null;
+          }
+          const showImageExpand =
+            isImageSegment && totalImages >= 3 && !imagesExpanded && imageOrdinal === 0;
+          const showImageCollapse =
+            isImageSegment &&
+            totalImages >= 3 &&
+            imagesExpanded &&
+            (imageOrdinal === 0 || imageOrdinal === totalImages - 1);
+
+          const isLastContent = index === segments.length - 1;
+          return (
+            <div
+              className={cn("flex w-full min-w-0 gap-2", isUser ? "justify-end" : "justify-start")}
+              key={"segment-" + index}
+            >
+              {!isUser ? (
+                <div className="mt-0.5 shrink-0">
+                  <ChatMessageAvatar
+                    message={message}
+                    hasMessageContent={hasMessageContent}
+                    loading={loading}
+                    assistant={assistant}
+                    model={model}
+                  />
+                </div>
+              ) : null}
+
               <div
-                data-message-bubble
                 className={cn(
-                  "flex flex-col gap-2 text-sm",
-                  isUser
-                    ? "max-w-[85%] rounded-lg bg-muted px-3 py-2"
-                    : showAssistantBubble
-                      ? "max-w-[85%] rounded-lg bg-muted/60 px-3 py-2"
-                      : "w-full",
+                  "flex min-w-0 max-w-[85%] flex-col gap-0.5",
+                  isUser ? "items-end" : "items-start",
                 )}
               >
-                <MessageParts
-                  parts={contentParts}
-                  loading={loading}
-                  onToolApproval={onToolApproval}
-                  onClickCitation={handleClickCitation}
-                />
+                <div className="flex items-baseline gap-2">
+                  <ChatMessageName
+                    message={message}
+                    assistant={assistant}
+                    model={model}
+                    timestampMs={
+                      isUser
+                        ? // 用户消息用创建时间，跟下方操作条保持一致
+                          Date.parse(message.createdAt)
+                        : segment.timestamp || Date.parse(message.createdAt)
+                    }
+                  />
+
+                </div>
+
+
+                {segment.kind === "emoji" ? (
+                  <EmojiImage name={segment.name} />
+                ) : (
+                  <div
+                    data-message-bubble
+                    className={cn(
+                      "w-fit max-w-full text-sm",
+                      isUser
+                        ? "rounded-md bg-muted px-3 py-2"
+                        : showAssistantBubble
+                          ? "rounded-md bg-muted/60 px-3 py-2"
+                          : "w-full",
+                    )}
+                  >
+                    <MessageParts
+                      parts={[segment.part]}
+                      loading={loading}
+                      onToolApproval={onToolApproval}
+                      onClickCitation={handleClickCitation}
+                    />
+                  </div>
+                )}
+
+                {/* 多图折叠：第一张图后面显示 +N，展开后首尾各显示「收起」 */}
+                {showImageExpand ? (
+                  <button
+                    className="w-fit rounded-md bg-muted px-2 py-0.5 text-xs text-primary transition-colors hover:bg-muted/70"
+                    onClick={() => setImagesExpanded(true)}
+                    title={t("image_part.expand_hint")}
+                    type="button"
+                  >
+                    {t("image_part.more", { count: totalImages - 1 })}
+                  </button>
+                ) : null}
+                {showImageCollapse ? (
+                  <button
+                    className="w-fit rounded-md bg-muted px-2 py-0.5 text-xs text-primary transition-colors hover:bg-muted/70"
+                    onClick={() => setImagesExpanded(false)}
+                    type="button"
+                  >
+                    {t("image_part.collapse")}
+                  </button>
+                ) : null}
+              </div>
+
+              {isUser ? (
+                <div className="mt-0.5 shrink-0">
+                  <ChatMessageAvatar
+                    message={message}
+                    hasMessageContent={hasMessageContent}
+                    loading={loading}
+                    assistant={assistant}
+                    model={model}
+                  />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+
+        {/* 只要还没有正文就画等待态：最早出现、且排在工具块下方，等正文一来就撤掉 */}
+        {loading && contentSegments.length === 0 ? (
+          <div className="flex w-full min-w-0 justify-start gap-2" key="waiting">
+            <div className="mt-0.5 shrink-0">
+              <ChatMessageAvatar
+                message={message}
+                hasMessageContent={hasMessageContent}
+                loading={loading}
+                assistant={assistant}
+                model={model}
+              />
+            </div>
+            <div className="flex min-w-0 max-w-[85%] flex-col items-start gap-0.5">
+              <div className="flex items-baseline gap-2">
+                <ChatMessageName message={message} assistant={assistant} model={model} />
+              </div>
+              <div className="flex items-center gap-2">
+                {/* 气泡里只留省略号动画 */}
+                <div className="flex h-8 items-center gap-1.5 rounded-md bg-muted/60 px-3">
+                  <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.3s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60 [animation-delay:-0.15s]" />
+                  <span className="size-1.5 animate-bounce rounded-full bg-muted-foreground/60" />
+                </div>
+                {/* 只有还没开始思考/调工具时才算「等待模型响应」，文字放在气泡外 */}
+                {hasThinkingOrTools ? null : (
+                  <span className="text-[11px] text-muted-foreground/70">
+                    {t("chat_message.waiting_response")}
+                  </span>
+                )}
               </div>
             </div>
-          ) : null}
-        </WorkspaceFileProvider>
+          </div>
+        ) : null}
+      </WorkspaceFileProvider>
+
+      <div className={cn("flex w-full flex-col gap-1", isUser ? "items-end" : "items-start")}>
+        {showActions ? (
+          <div data-message-actions className={isUser ? "-mr-1.25" : "-ml-1.25"}>
+            <ChatMessageActionsRow
+              node={node}
+              message={message}
+              loading={loading}
+              alignRight={isUser}
+              onEdit={onEdit}
+              onRegenerate={onRegenerate}
+              onSelectBranch={onSelectBranch}
+              onDelete={onDelete}
+              onFork={onFork}
+            />
+          </div>
+        ) : null}
+
+        {!isUser ? <ChatMessageEditedFiles message={message} workspaceId={workspaceId} /> : null}
+
+        <ChatMessageAnnotationsRow annotations={message.annotations} alignRight={isUser} />
+
+        <ChatMessageNerdLineRow
+          alignRight={isUser}
+          contextLength={model?.contextLength}
+          generating={loading}
+          message={message}
+          conversationCost={conversationCost}
+        />
       </div>
-
-      {showActions && (
-        // Offset half the difference between the 24px button and its 14px icon.
-        <div data-message-actions className={isUser ? "-mr-1.25" : "-ml-1.25"}>
-          <ChatMessageActionsRow
-            node={node}
-            message={message}
-            loading={loading}
-            alignRight={isUser}
-            onEdit={onEdit}
-            onRegenerate={onRegenerate}
-            onSelectBranch={onSelectBranch}
-            onDelete={onDelete}
-            onFork={onFork}
-          />
-        </div>
-      )}
-
-      {!isUser ? <ChatMessageEditedFiles message={message} workspaceId={workspaceId} /> : null}
-
-      <ChatMessageAnnotationsRow annotations={message.annotations} alignRight={isUser} />
-
-      <ChatMessageNerdLineRow
-        alignRight={isUser}
-        contextLength={model?.contextLength}
-        message={message}
-        conversationCost={conversationCost}
-      />
     </div>
   );
 });

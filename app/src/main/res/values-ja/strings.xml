@@ -10,7 +10,7 @@
   <string name="about_page_version">バージョン</string>
   <string name="about_page_website">ウェブサイト</string>
   <string name="add">追加</string>
-  <string name="app_name">Lantern</string>
+  <string name="app_name">RKH</string>
   <string name="asr_button_content_description">音声認識</string>
   <string name="asr_button_stop">停止</string>
   <string name="asr_step_hotwords_placeholder">hotword1, hotword2, hotword3</string>
@@ -557,7 +557,7 @@
   <string name="debug_reset_chat_model">チャットモデルをリセット</string>
   <string name="debug_toast_test">テスト %1$d</string>
   <string name="deep_thinking">深く考える</string>
-  <string name="deep_thinking_seconds">%1$.1f 秒間思考中</string>
+  <string name="deep_thinking_seconds">%1$.0f 秒間思考中</string>
   <string name="delete">削除</string>
   <string name="donate_page_afdian_desc">🇨🇳ユーザー向け</string>
   <string name="donate_page_afdian_title">Afdian</string>
@@ -2714,6 +2714,7 @@
   <string name="chat_page_queue_video">[動画]</string>
   <string name="chat_page_queue_editing">編集中</string>
   <string name="chat_page_queue_remove">削除</string>
+    <string name="chat_page_queue_interrupt">割り込み</string>
   <string name="chat_page_queue_edit_title">送信待ちメッセージを編集</string>
   <string name="chat_page_queue_paused_count">送信一時停止中 · %1$d</string>
   <string name="chat_page_queue_pending_count">送信待ち · %1$d</string>

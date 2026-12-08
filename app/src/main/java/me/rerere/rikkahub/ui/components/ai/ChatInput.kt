@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +70,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -100,6 +102,15 @@ import com.composables.icons.lucide.Lucide
 import me.rerere.hugeicons.stroke.Asterisk
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.AiBrain01
+import me.rerere.hugeicons.stroke.AiBrain02
+import me.rerere.hugeicons.stroke.AiSearch02
+import me.rerere.hugeicons.stroke.MoreHorizontal
+import me.rerere.hugeicons.stroke.Camera01
+import me.rerere.hugeicons.stroke.Files02
+import me.rerere.hugeicons.stroke.Image02
+import me.rerere.hugeicons.stroke.PaintBoard
+import me.rerere.hugeicons.stroke.Smile
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Fullscreen
@@ -112,6 +123,7 @@ import me.rerere.rikkahub.data.datastore.getQuickMessagesOfAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.EmojiPlaceholder
 import me.rerere.rikkahub.data.model.ThemeIconSet
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -173,8 +185,12 @@ fun ChatInput(
     onSlashImpersonate: ((String) -> Unit)? = null,
     onSlashRerollPick: ((String) -> Unit)? = null,
     onSlashGen: ((ChatService.GenArgs, (String) -> Unit) -> Unit)? = null,
+    /** 附件入口（拍照 / 图片 / 草图 / 文件）；为空时（如群聊页）不显示这一排 */
+    attachActions: ChatAttachmentPickerActions? = null,
     messageQueue: MessageQueueState = MessageQueueState(),
     onRemoveQueuedMessage: (Uuid) -> Unit = {},
+    /** 立即插话：打断当前生成并把这条排队消息提前发出去 */
+    onInterruptQueuedMessage: (Uuid) -> Unit = {},
     onBeginEditQueuedMessage: (Uuid) -> QueuedMessage? = { null },
     onFinishEditQueuedMessage: (Uuid, List<UIMessagePart>?) -> Unit = { _, _ -> },
     onResumeMessageQueue: () -> Unit = {},
@@ -201,6 +217,14 @@ fun ChatInput(
     val imeVisible = WindowInsets.isImeVisible
     // /help 弹窗状态：手动输入 /help 和点命令建议共用同一状态
     var showHelpDialog by remember { mutableStateOf(false) }
+    // 表情面板：从输入框上方展开，点选后按输入框是否为空决定「直接发送 / 插入占位符」
+    var showEmojiPanel by remember { mutableStateOf(false) }
+    // 加号菜单：模型 / 网络搜索 / 更多选项
+    var showMoreMenu by remember { mutableStateOf(false) }
+    // 「加号 → 网络搜索」用：借隐藏的 SearchPickerButton 打开它自带的弹层
+    var forceSearchPicker by remember { mutableStateOf(false) }
+    // 「加号 → 深度思考」用：同理借隐藏的 ReasoningButton
+    var forceReasoningPicker by remember { mutableStateOf(false) }
     val containerShape: RoundedCornerShape = if (imeVisible) {
         MaterialTheme.shapes.largeIncreased.let { it as RoundedCornerShape }.copy(
             bottomStart = CornerSize(0.dp),
@@ -216,6 +240,8 @@ fun ChatInput(
     )
 
     fun sendMessage() {
+        // 发送后收起表情面板，不然它会一直挂在输入框上方
+        showEmojiPanel = false
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
         if (loading) {
@@ -225,7 +251,13 @@ fun ChatInput(
                 toaster.show(slashContext.getString(R.string.slash_toast_generating))
                 return
             }
-            onCancelClick()
+            // 有内容：排队等本轮工具调用结束后插入，不打断当前生成；
+            // 没内容：这个按钮就是「停止」
+            if (pendingText.isNotEmpty()) {
+                onSendClick()
+            } else {
+                onCancelClick()
+            }
             return
         }
         val text = state.textContent.text.toString().trimStart()
@@ -332,9 +364,33 @@ fun ChatInput(
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // 只用来承接「加号 → 网络搜索」的打开请求：按钮本身不占位、不可见
+            Box(modifier = Modifier.size(0.dp)) {
+                SearchPickerButton(
+                    enableSearch = assistant.enableWebSearch,
+                    settings = settings,
+                    themeIcons = settings.displaySetting.themeIcons,
+                    onUpdateSearchMode = { mode -> onUpdateSearchMode(mode) },
+                    onUpdateSearchService = onUpdateSearchService,
+                    model = chatModel,
+                    forceShow = forceSearchPicker,
+                    onForceShowHandled = { forceSearchPicker = false },
+                )
+            }
+            // 「加号 → 深度思考」同理
+            Box(modifier = Modifier.size(0.dp)) {
+                ReasoningButton(
+                    reasoningLevel = assistant.reasoningLevel,
+                    themeIcons = settings.displaySetting.themeIcons,
+                    onUpdateReasoningLevel = { onUpdateAssistant(assistant.copy(reasoningLevel = it)) },
+                    forceShow = forceReasoningPicker,
+                    onForceShowHandled = { forceReasoningPicker = false },
+                )
+            }
             MessageQueuePanel(
                 state = messageQueue,
                 onRemove = onRemoveQueuedMessage,
+            onInterrupt = onInterruptQueuedMessage,
                 onBeginEdit = onBeginEditQueuedMessage,
                 onFinishEdit = onFinishEditQueuedMessage,
                 onResume = onResumeMessageQueue,
@@ -383,6 +439,24 @@ fun ChatInput(
                         MediaFileInputRow(state = state)
                     }
 
+                    if (showEmojiPanel) {
+                        EmojiPickerPanel(
+                            onPick = { entry ->
+                                val placeholder = EmojiPlaceholder.placeholder(entry.name)
+                                if (state.isEmpty()) {
+                                    // 输入框为空：点表情即发送（占位符本身就是整条消息）
+                                    showEmojiPanel = false
+                                    state.setMessageText(placeholder)
+                                    sendMessage()
+                                } else {
+                                    // 已有内容：追加到末尾，渲染时按占位符切成多段
+                                    state.appendText(placeholder)
+                                }
+                            },
+                            onDismiss = { showEmojiPanel = false },
+                        )
+                    }
+
                     TextInputRow(
                         state = state,
                         assistant = assistant,
@@ -403,6 +477,9 @@ fun ChatInput(
                         helpDialogVisible = showHelpDialog,
                         onDismissHelpDialog = { showHelpDialog = false },
                         onShowHelp = { showHelpDialog = true },
+                        loading = loading,
+                        sendVisible = !asrState.isRecording,
+                        onLongSendMessage = { sendMessageWithoutAnswer() },
                     )
 
                             Row(
@@ -410,62 +487,19 @@ fun ChatInput(
                                     .fillMaxWidth()
                                     .padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                // 图标均分整行，避免全挤在两端、中间留一大片空白
+                                horizontalArrangement = Arrangement.SpaceEvenly,
                             ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                // Model Picker
-                                if (!settings.displaySetting.hideModelPicker) {
-                                    ModelSelectorButton(
-                                        state = modelListState,
-                                        onlyIcon = true,
-                                        modifier = Modifier,
-                                    )
+                                // 附件入口平铺（原先藏在「更多」二级菜单里）：拍照 / 图片 / 草图 / 文件
+                                attachActions?.let { actions ->
+                                    ComposerAttachmentButton(HugeIcons.Camera01, R.string.take_picture, actions.onTakePicture)
+                                    ComposerAttachmentButton(HugeIcons.Image02, R.string.photo, actions.onPickImage)
+                                    ComposerAttachmentButton(HugeIcons.PaintBoard, R.string.sketch, actions.onSketch)
+                                    ComposerAttachmentButton(HugeIcons.Files02, R.string.upload_file, actions.onPickFile)
                                 }
+                                // 模型与网络搜索已收进「加号」菜单：这一行只留思考强度等低频项
 
-                                // Search
-                                val enableSearchMsg = stringResource(R.string.web_search_enabled)
-                                val disableSearchMsg = stringResource(R.string.web_search_disabled)
-                                if (!settings.displaySetting.hideSearchPicker) {
-                                    SearchPickerButton(
-                                        enableSearch = assistant.enableWebSearch,
-                                        settings = settings,
-                                        themeIcons = settings.displaySetting.themeIcons,
-                                        onUpdateSearchMode = { mode ->
-                                            onUpdateSearchMode(mode)
-                                            val enabled = mode != SearchMode.OFF
-                                            toaster.show(
-                                                message = if (enabled) enableSearchMsg else disableSearchMsg,
-                                                duration = 1.seconds,
-                                                type = if (enabled) {
-                                                    ToastType.Success
-                                                } else {
-                                                    ToastType.Normal
-                                                }
-                                            )
-                                        },
-                                        onUpdateSearchService = onUpdateSearchService,
-                                        model = chatModel,
-                                    )
-                                }
-
-                                // Reasoning
-                                if (!settings.displaySetting.hideReasoningPicker &&
-                                    chatModel?.abilities?.contains(ModelAbility.REASONING) == true
-                                ) {
-                                    ReasoningButton(
-                                        reasoningLevel = assistant.reasoningLevel,
-                                        themeIcons = settings.displaySetting.themeIcons,
-                                        onUpdateReasoningLevel = {
-                                            onUpdateAssistant(assistant.copy(reasoningLevel = it))
-                                        },
-                                        onlyIcon = true,
-                                    )
-                                }
+                                // 深度思考已收进「加号」菜单
 
                                 // Bracket insert button：放在深度思考右侧、加号左侧
                                 val bracketSymbol = settings.displaySetting.bracketButtonSymbol
@@ -493,21 +527,117 @@ fun ChatInput(
                                     }
                                 }
 
+                            // 表情包入口：面板从输入框上方展开
+                            ActionIconButton(onClick = { showEmojiPanel = !showEmojiPanel }) {
+                                Icon(
+                                    imageVector = HugeIcons.Smile,
+                                    contentDescription = stringResource(R.string.emoji_picker_title),
+                                    modifier = Modifier.size(24.dp),
+                                )
                             }
 
                             if (!settings.displaySetting.hideMoreButton) {
-                                ActionIconButton(
-                                    onClick = onMoreClick
-                                ) {
-                                    // 主题可换「更多」图标（官方对应 #extensionsMenuButton）
-                                    val moreIcons = settings.displaySetting.themeIcons
-                                    ThemedIcon(
-                                        imageVector = HugeIcons.Add01,
-                                        contentDescription = stringResource(R.string.more_options),
-                                        imageUrl = moreIcons.extensionsImageUrl,
-                                        tint = moreIcons.extensionsTint?.let { Color(it) },
-                                        scale = moreIcons.extensionsScale,
-                                    )
+                                // 加号：模型 / 网络搜索 / 更多选项都收在这个菜单里
+                                Box {
+                                    ActionIconButton(onClick = { showMoreMenu = true }) {
+                                        // 主题可换「更多」图标（官方对应 #extensionsMenuButton）
+                                        val moreIcons = settings.displaySetting.themeIcons
+                                        ThemedIcon(
+                                            imageVector = HugeIcons.Add01,
+                                            contentDescription = stringResource(R.string.more_options),
+                                            baseSize = 24.dp,
+                                            imageUrl = moreIcons.extensionsImageUrl,
+                                            tint = moreIcons.extensionsTint?.let { Color(it) },
+                                            scale = moreIcons.extensionsScale,
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showMoreMenu,
+                                        onDismissRequest = { showMoreMenu = false },
+                                    ) {
+                                        if (!settings.displaySetting.hideModelPicker) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = chatModel?.displayName
+                                                            ?: stringResource(R.string.model_list_select_model),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = HugeIcons.AiBrain01,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    modelListState.open()
+                                                },
+                                            )
+                                        }
+                                        if (!settings.displaySetting.hideSearchPicker) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(R.string.use_web_search) + " · " +
+                                                            stringResource(
+                                                                if (assistant.enableWebSearch) R.string.web_search_enabled
+                                                                else R.string.web_search_disabled,
+                                                            ),
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = HugeIcons.AiSearch02,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    // 借隐藏的 SearchPickerButton 打开它自带的弹层
+                                                    forceSearchPicker = true
+                                                },
+                                            )
+                                        }
+                                        if (!settings.displaySetting.hideReasoningPicker &&
+                                            chatModel?.abilities?.contains(ModelAbility.REASONING) == true
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text("深度思考 · " + assistant.reasoningLevel.name)
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = HugeIcons.AiBrain02,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(18.dp),
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showMoreMenu = false
+                                                    forceReasoningPicker = true
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.more_options)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = HugeIcons.MoreHorizontal,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                onMoreClick()
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
@@ -540,19 +670,6 @@ fun ChatInput(
                                 KeepScreenOn()
                             }
 
-                            AnimatedVisibility(
-                                visible = !asrState.isRecording,
-                                enter = fadeIn() + scaleIn(),
-                                exit = fadeOut() + scaleOut(),
-                            ) {
-                                SendButton(
-                                    loading = loading,
-                                    empty = state.isEmpty(),
-                                    onClick = { sendMessage() },
-                                    onLongClick = { sendMessageWithoutAnswer() },
-                                    themeIcons = settings.displaySetting.themeIcons,
-                                )
-                            }
                         }
                 }
             }
@@ -586,35 +703,60 @@ private fun SendButton(
         empty -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
         else -> MaterialTheme.colorScheme.onPrimary
     }
-    Box(
-        contentAlignment = Alignment.Center,
+    // 主题显式给了发送图片时仍按图标按钮渲染，否则用截图里的文本矩形
+    val themedUrl = if (showStop) themeIcons.stopImageUrl else themeIcons.sendImageUrl
+    val themedTint = (if (showStop) themeIcons.stopTint else themeIcons.sendTint)
+        ?.let { Color(it) } ?: contentColor
+    Surface(
         modifier = modifier
-            .size(30.dp)
             .testTag("chat_send_button")
-            .clip(CircleShape)
             .combinedClickable(
                 enabled = showStop || !empty,
                 onClick = onClick,
                 onLongClick = onLongClick,
-            )
+            ),
+        shape = RoundedCornerShape(percent = 50),
+        color = containerColor,
+        contentColor = contentColor,
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            shape = CircleShape,
-            color = containerColor,
-            content = {},
-        )
-        // 主题可换图/换色/换尺寸（官方 #send_but 支持 background-
-        val themedUrl = if (showStop) themeIcons.stopImageUrl else themeIcons.sendImageUrl
-        val themedTint = (if (showStop) themeIcons.stopTint else themeIcons.sendTint)
-            ?.let { Color(it) } ?: contentColor
-        ThemedIcon(
-            imageVector = if (showStop) HugeIcons.Cancel01 else HugeIcons.ArrowUp02,
-            contentDescription = stringResource(if (showStop) R.string.stop else R.string.send),
-            tint = themedTint,
-            imageUrl = themedUrl,
-            scale = if (showStop) themeIcons.stopScale else themeIcons.sendScale,
-            baseSize = 18.dp,
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        ) {
+            if (!themedUrl.isNullOrBlank()) {
+                ThemedIcon(
+                    imageVector = if (showStop) HugeIcons.Cancel01 else HugeIcons.ArrowUp02,
+                    contentDescription = stringResource(if (showStop) R.string.stop else R.string.send),
+                    tint = themedTint,
+                    imageUrl = themedUrl,
+                    scale = if (showStop) themeIcons.stopScale else themeIcons.sendScale,
+                    baseSize = 18.dp,
+                )
+            } else {
+                Text(
+                    text = stringResource(if (showStop) R.string.stop else R.string.send),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                )
+            }
+        }
+    }
+}
+
+/** 发送栏里的附件入口：图标按钮，点一下直接拉起对应的拍照 / 相册 / 草图 / 文件选择器 */
+@Composable
+private fun ComposerAttachmentButton(
+    icon: ImageVector,
+    labelRes: Int,
+    onClick: () -> Unit,
+) {
+    ActionIconButton(onClick = onClick) {
+        Icon(
+            imageVector = icon,
+            contentDescription = stringResource(labelRes),
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -626,7 +768,7 @@ private fun ActionIconButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(36.dp),
         shape = CircleShape,
         tonalElevation = 0.dp,
         color = Color.Transparent,
@@ -660,6 +802,11 @@ private fun TextInputRow(
     helpDialogVisible: Boolean,
     onDismissHelpDialog: () -> Unit,
     onShowHelp: () -> Unit,
+    /** 生成中：决定发送按钮显示「停止」 */
+    loading: Boolean,
+    /** 录音时隐藏发送按钮，避免与录音状态打架 */
+    sendVisible: Boolean,
+    onLongSendMessage: () -> Unit,
 ) {
     val settings = LocalSettings.current
     val filesManager: FilesManager = koinInject()
@@ -1035,13 +1182,10 @@ private fun TextInputRow(
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Sentences,
-                imeAction = if (settings.displaySetting.sendOnEnter) ImeAction.Send else ImeAction.Default
+                // 手机端固定回车换行（与 Web 的「Enter 发送」解绑）：
+                // 发送统一走输入框右侧的按钮，输入法回车只负责换行
+                imeAction = ImeAction.Default,
             ),
-            onKeyboardAction = {
-                if (settings.displaySetting.sendOnEnter && !state.isEmpty()) {
-                    onSendMessage()
-                }
-            },
             colors = TextFieldDefaults.colors().copy(
                 unfocusedIndicatorColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent,
@@ -1060,6 +1204,16 @@ private fun TextInputRow(
                             }) {
                             Icon(HugeIcons.Fullscreen, null)
                         }
+                    }
+                    // 发送按钮与输入框同行：输入框右侧直接是文本发送按钮
+                    if (sendVisible) {
+                        SendButton(
+                            loading = loading,
+                            empty = state.isEmpty(),
+                            onClick = onSendMessage,
+                            onLongClick = onLongSendMessage,
+                            themeIcons = settings.displaySetting.themeIcons,
+                        )
                     }
                 }
             },

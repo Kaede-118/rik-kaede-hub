@@ -55,6 +55,15 @@ import me.rerere.rikkahub.ui.theme.isGlass
 private val LocalCardColor = staticCompositionLocalOf { Color.White }
 
 /**
+ * 卡片当前是否展开。
+ *
+ * 步骤行要据此决定「填充整行宽度」还是「自适应内容宽度」：
+ * 折叠态卡片本身按内容收窄，步骤行也跟着收窄；
+ * 一旦展开，卡片铺满可用宽度，步骤行也必须铺满，点击区域才是整行。
+ */
+private val LocalChainOfThoughtExpanded = staticCompositionLocalOf { false }
+
+/**
  * 以时间线/步骤卡片的形式展示一组思考过程。
  *
  * 适用于承载推理步骤、工具调用步骤，或两者混合的链式内容。组件支持：
@@ -78,9 +87,19 @@ fun <T> ChainOfThought(
     steps: List<T>,
     collapsedVisibleCount: Int = 2,
     collapsedAdaptiveWidth: Boolean = false,
+    /**
+     * 折叠态的自定义摘要（例如「思考 ×2 · 计算器」）。
+     *
+     * 非空时：折叠只显示这一行，展开才逐条显示步骤；为空时沿用「再显示 N 步」行为。
+     */
+    summaryText: String? = null,
+    /** 初始是否展开（点「实时状态」直接看详情时用） */
+    initiallyExpanded: Boolean = false,
     content: @Composable ChainOfThoughtScope.(T) -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    // 不要用 initiallyExpanded 当 key：生成中它一变化就会整块重建，
+    // 表现为「瞬间折叠成摘要」而没有过渡动画
+    var expanded by remember { mutableStateOf(initiallyExpanded) }
     val canCollapse = steps.size > collapsedVisibleCount
     val shouldFillCollapseControlWidth = expanded || !collapsedAdaptiveWidth
 
@@ -125,8 +144,14 @@ fun <T> ChainOfThought(
         Modifier
     }
 
+    // 只有带摘要按钮的多步卡片，展开后才把步骤行铺满（整行可点）；
+    // 单条思考 / 单条工具没有摘要，保持按内容自适应宽度
+    val customSummaryText = summaryText?.takeIf { it.isNotBlank() }
+    val fillStepsWhenExpanded = expanded && (customSummaryText != null || canCollapse)
+
     CompositionLocalProvider(
-        LocalCardColor provides cardColors.containerColor
+        LocalCardColor provides cardColors.containerColor,
+        LocalChainOfThoughtExpanded provides fillStepsWhenExpanded,
     ) {
         Card(
             modifier = modifier,
@@ -141,14 +166,17 @@ fun <T> ChainOfThought(
                         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
                     ),
             ) {
-                val visibleSteps = if (expanded || !canCollapse) {
-                    steps
-                } else {
-                    steps.takeLast(collapsedVisibleCount)
+                val customSummary = summaryText?.takeIf { it.isNotBlank() }
+                val visibleSteps = when {
+                    expanded -> steps
+                    // 自定义摘要：折叠时只留标题一行，步骤全部收起
+                    customSummary != null -> emptyList()
+                    !canCollapse -> steps
+                    else -> steps.takeLast(collapsedVisibleCount)
                 }
 
                 // 显示展开/折叠按钮（统一在顶部）
-                if (canCollapse) {
+                if (customSummary != null || canCollapse) {
                     Row(
                         modifier = Modifier
                             .then(
@@ -179,7 +207,8 @@ fun <T> ChainOfThought(
                         // 右侧：文字区域（8.dp 间距后开始，和步骤 label 对齐）
                         Text(
                             modifier = Modifier.padding(start = 8.dp),
-                            text = if (expanded) {
+                            // 有自定义摘要时，展开态也显示摘要（生成中不该出现「收起」这种字眼）
+                            text = customSummary ?: if (expanded) {
                                 stringResource(R.string.chain_of_thought_collapse)
                             } else {
                                 stringResource(
@@ -189,6 +218,8 @@ fun <T> ChainOfThought(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -336,7 +367,10 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
         content: @Composable (() -> Unit)?
     ) {
         val hasContent = content != null
-        val shouldFillMaxWidth = !collapsedAdaptiveWidth || contentVisible
+        // 卡片展开后所有步骤行都铺满宽度：整行都能点开/收起，
+        // 不再只有文字那一小段可点（折叠态仍按内容自适应宽度）
+        val shouldFillMaxWidth =
+            !collapsedAdaptiveWidth || LocalChainOfThoughtExpanded.current || contentVisible
 
         Column(
             modifier = Modifier.then(

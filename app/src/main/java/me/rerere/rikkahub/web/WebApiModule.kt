@@ -33,6 +33,7 @@ import me.rerere.rikkahub.web.dto.WebAuthTokenResponse
 import me.rerere.rikkahub.web.routes.aiIconRoutes
 import me.rerere.rikkahub.web.routes.assetsRoutes
 import me.rerere.rikkahub.web.routes.conversationRoutes
+import me.rerere.rikkahub.web.routes.emojiRoutes
 import me.rerere.rikkahub.web.routes.eventsRoutes
 import me.rerere.rikkahub.web.routes.filesRoutes
 import me.rerere.rikkahub.web.routes.folderRoutes
@@ -169,6 +170,8 @@ fun Application.configureWebApi(
             }
 
             aiIconRoutes(context)
+            // 表情图片：Web 端用 <img> 直接加载，因此同样放在鉴权之外
+            emojiRoutes(context, settingsStore)
 
             if (jwtEnabled) {
                 authenticate("auth-jwt") {

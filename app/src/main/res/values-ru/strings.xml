@@ -10,7 +10,7 @@
   <string name="about_page_version">Версия</string>
   <string name="about_page_website">Веб-сайт</string>
   <string name="add">Добавить</string>
-  <string name="app_name">Lantern</string>
+  <string name="app_name">RKH</string>
   <string name="asr_button_content_description">Распознавание речи</string>
   <string name="asr_button_stop">Стоп</string>
   <string name="asr_step_hotwords_placeholder">горячее слово1, горячее слово2, горячее слово3</string>
@@ -557,7 +557,7 @@
   <string name="debug_reset_chat_model">Сбросить модель чата</string>
   <string name="debug_toast_test">Тест %1$d</string>
   <string name="deep_thinking">Глубокое мышление</string>
-  <string name="deep_thinking_seconds">Думал %1$.1f секунд</string>
+  <string name="deep_thinking_seconds">Думал %1$.0f секунд</string>
   <string name="delete">Удалить</string>
   <string name="donate_page_afdian_desc">Для пользователей 🇨🇳</string>
   <string name="donate_page_afdian_title">Afdian</string>
@@ -2711,6 +2711,7 @@
   <string name="chat_page_queue_video">[Видео]</string>
   <string name="chat_page_queue_editing">Редактирование</string>
   <string name="chat_page_queue_remove">Удалить</string>
+    <string name="chat_page_queue_interrupt">Вклиниться</string>
   <string name="chat_page_queue_edit_title">Редактировать сообщение в очереди</string>
   <string name="chat_page_queue_paused_count">Очередь приостановлена · %1$d</string>
   <string name="chat_page_queue_pending_count">В очереди · %1$d</string>

@@ -22,6 +22,7 @@ import me.rerere.rikkahub.data.model.AssistantRegex
 import me.rerere.rikkahub.data.model.AuthorNoteEntry
 import me.rerere.rikkahub.data.model.AuthorNotePosition
 import me.rerere.rikkahub.data.model.Avatar
+import me.rerere.rikkahub.data.model.EmojiEntry
 import me.rerere.rikkahub.data.model.GroupChat
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.Persona
@@ -53,6 +54,8 @@ data class Settings(
     val costSetting: CostSetting = CostSetting(),
     // 模型级单价：key 为模型 UUID 字符串或 API modelId，命中时覆盖全局 costSetting
     val modelPrices: Map<String, ModelPrice> = emptyMap(),
+    // 表情包元数据：图片本体在 filesDir/emoji/，这里只记名字与文件名
+    val emojis: List<EmojiEntry> = emptyList(),
     val huadengSettings: HuaDengSettings = HuaDengSettings(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
@@ -480,7 +483,7 @@ data class DisplaySetting(
     val enableBlurEffect: Boolean = false,
     val backgroundEffectType: BackgroundEffectType = BackgroundEffectType.BLUR,
     // 桌面图标主题：靠 activity-alias 启停切换，默认兔盔
-    val appIcon: AppIcon = AppIcon.RABBIT,
+    val appIcon: AppIcon = AppIcon.CAT_HEAD,
     // 输入框模糊/玻璃的不透明度（0.1~1.0），太低会影响正文可读性
     val inputEffectAlpha: Float = 0.3f,
     // 界面材质模式（液态玻璃自由开关）

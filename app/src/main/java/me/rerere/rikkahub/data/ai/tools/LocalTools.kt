@@ -197,6 +197,11 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("model_price")
     data object ModelPrice : LocalToolOption()
+
+    /** 表情包：列表情、发表情、加表情、按名字看图。 */
+    @Serializable
+    @SerialName("emoji_pack")
+    data object EmojiPack : LocalToolOption()
 }
 
 class LocalTools(
@@ -605,6 +610,9 @@ class LocalTools(
         if (options.contains(LocalToolOption.PluginAuthor)) {
             tools.add(buildPluginAuthorTool(context, pluginManager))
         }
+        if (options.contains(LocalToolOption.EmojiPack)) {
+            tools.addAll(createEmojiTools(context, settingsStore))
+        }
         return tools
     }
 }
@@ -656,4 +664,5 @@ fun LocalToolOption.groupId(): String = when (this) {
     LocalToolOption.PluginAuthor -> "plugin"
     LocalToolOption.UsageStats -> "usage"
     LocalToolOption.ModelPrice -> "usage"
+    LocalToolOption.EmojiPack -> "emoji"
 }

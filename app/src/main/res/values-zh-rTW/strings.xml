@@ -10,7 +10,7 @@
   <string name="about_page_version">版本</string>
   <string name="about_page_website">官網</string>
   <string name="add">添加</string>
-  <string name="app_name">華燈</string>
+  <string name="app_name">RKH</string>
   <string name="asr_button_content_description">語音辨識</string>
   <string name="asr_button_stop">停止</string>
   <string name="asr_step_hotwords_placeholder">熱詞1, 熱詞2, 熱詞3</string>
@@ -566,7 +566,7 @@
   <string name="debug_reset_chat_model">重置Chat模型</string>
   <string name="debug_toast_test">測試 %1$d</string>
   <string name="deep_thinking">深度思考</string>
-  <string name="deep_thinking_seconds">思考了 %1$.1f 秒</string>
+  <string name="deep_thinking_seconds">思考 · %1$.0f 秒</string>
   <string name="delete">刪除</string>
   <string name="donate_page_afdian_desc">適用於🇨🇳用戶</string>
   <string name="donate_page_afdian_title">愛發電</string>
@@ -2741,6 +2741,7 @@
   <string name="chat_page_queue_video">[影片]</string>
   <string name="chat_page_queue_editing">編輯中</string>
   <string name="chat_page_queue_remove">移除</string>
+    <string name="chat_page_queue_interrupt">插話</string>
   <string name="chat_page_queue_edit_title">編輯佇列中的訊息</string>
   <string name="chat_page_queue_paused_count">佇列已暫停 · %1$d</string>
   <string name="chat_page_queue_pending_count">佇列中 · %1$d</string>

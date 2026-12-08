@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.data.ai.tools.device
 
+import me.rerere.rikkahub.utils.NotificationIcon
+
 import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -122,7 +124,7 @@ class AlarmRingingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_rikkahub)
+            .setSmallIcon(NotificationIcon.current())
             .setContentTitle("闹钟")
             .setContentText(label.ifBlank { "时间到了" })
             .setCategory(NotificationCompat.CATEGORY_ALARM)

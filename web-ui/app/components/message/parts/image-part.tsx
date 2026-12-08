@@ -2,6 +2,8 @@ import * as React from "react";
 import { ImageOff } from "lucide-react";
 import { resolveFileUrl } from "~/lib/files";
 
+import { ImageViewer } from "../image-viewer";
+
 interface ImagePartProps {
   url: string;
 }
@@ -9,6 +11,8 @@ interface ImagePartProps {
 export function ImagePart({ url }: ImagePartProps) {
   const [error, setError] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  // 单击缩略图打开全屏查看器（窗口等高、可缩放拖动）
+  const [viewerOpen, setViewerOpen] = React.useState(false);
   const imageUrl = resolveFileUrl(url);
 
   if (!url) return null;
@@ -23,7 +27,7 @@ export function ImagePart({ url }: ImagePartProps) {
   }
 
   return (
-    <div className="relative my-2 max-w-md">
+    <div className="relative my-2 max-w-[50vw]">
       {!loaded && (
         <div className="flex h-48 items-center justify-center rounded-md border border-muted bg-muted/30">
           <div className="text-sm text-muted-foreground">Loading image...</div>
@@ -32,11 +36,13 @@ export function ImagePart({ url }: ImagePartProps) {
       <img
         src={imageUrl}
         alt="Message attachment"
-        className={`rounded-md border border-muted object-contain ${loaded ? "block" : "hidden"}`}
+        className={`cursor-zoom-in rounded-md border border-muted object-contain ${loaded ? "block" : "hidden"}`}
+        onClick={() => setViewerOpen(true)}
         onLoad={() => setLoaded(true)}
         onError={() => setError(true)}
         style={{ maxHeight: "500px", width: "auto" }}
       />
+      {viewerOpen ? <ImageViewer src={imageUrl} onClose={() => setViewerOpen(false)} /> : null}
     </div>
   );
 }

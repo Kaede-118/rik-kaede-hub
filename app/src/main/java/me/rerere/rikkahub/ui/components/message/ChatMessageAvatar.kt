@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
+import kotlinx.datetime.toLocalDateTime
 import me.rerere.ai.ui.isEmptyUIMessage
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
@@ -23,7 +24,6 @@ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.ThemedAvatarFrame
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalSettings
-
 @Composable
 fun ChatMessageUserAvatar(
     message: UIMessage,
@@ -36,33 +36,82 @@ fun ChatMessageUserAvatar(
         // /send name= 插入的用户消息优先显示消息自带名字（官方 /send 的 name 参数）
         val displayName = message.name?.takeIf { it.isNotBlank() }
             ?: nickname.ifEmpty { stringResource(R.string.user_default_name) }
-        Row(
+        FramedAvatar(
+            frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = true),
+            frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
             modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = displayName,
-                style = MaterialTheme.typography.labelLargeEmphasized,
-                maxLines = 1,
+            UIAvatar(
+                name = displayName,
+                modifier = Modifier.size(AVATAR_BASE_SIZE),
+                value = avatar,
+                loading = false,
             )
-            FramedAvatar(
-                frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = true),
-                frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
-            ) {
-                UIAvatar(
-                    name = displayName,
-                    modifier = Modifier.size(AVATAR_BASE_SIZE),
-                    value = avatar,
-                    loading = false,
-                )
-            }
         }
     }
 }
 
+/**
+ * 消息署名：QQ 式排版里显示在正文上方第一行。
+ *
+ * 用户消息显示昵称（或 /send name= 自带的角色名）；助手消息沿用 showModelName 开关。
+ */
+@Composable
+fun ChatMessageAuthorName(
+    message: UIMessage,
+    model: Model?,
+    assistant: Assistant?,
+    nickname: String,
+    /** 这一段自己的时间（毫秒）；SNS 式分段渲染时每段各显示一个 */
+    timestampMs: Long? = null,
+) {
+    val settings = LocalSettings.current
+    val displayName = when (message.role) {
+        MessageRole.USER -> message.name?.takeIf { it.isNotBlank() }
+            ?: nickname.ifEmpty { stringResource(R.string.user_default_name) }
+
+        MessageRole.ASSISTANT -> if (settings.displaySetting.showModelName) {
+            message.name?.takeIf { it.isNotBlank() }
+                ?: assistant?.name?.takeIf { it.isNotBlank() }
+                ?: model?.displayName?.takeIf { it.isNotBlank() }
+                ?: ""
+        } else {
+            ""
+        }
+
+        else -> ""
+    }
+    if (displayName.isBlank()) return
+    val timeLabel = timestampMs?.let { millis ->
+        runCatching {
+            val local = kotlinx.datetime.Instant.fromEpochMilliseconds(millis)
+                .toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
+            "${local.hour.toString().padStart(2, '0')}:${local.minute.toString().padStart(2, '0')}"
+        }.getOrNull()
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (timeLabel != null) {
+            Text(
+                text = timeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                maxLines = 1,
+            )
+        }
+    }
+}
 /** 头像基准尺寸；主题头像框按此尺寸等比放大叠加 */
-private val AVATAR_BASE_SIZE = 28.dp
+private val AVATAR_BASE_SIZE = 42.dp
 
 /**
  * 头像 + 主题头像框。
@@ -74,13 +123,14 @@ private val AVATAR_BASE_SIZE = 28.dp
 private fun FramedAvatar(
     frameUrl: String?,
     frameScale: Float?,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     if (frameUrl.isNullOrBlank()) {
-        content()
+        Box(modifier) { content() }
         return
     }
-    Box(contentAlignment = Alignment.Center) {
+    Box(modifier, contentAlignment = Alignment.Center) {
         content()
         ThemedAvatarFrame(
             frameUrl = frameUrl,
@@ -101,78 +151,40 @@ fun ChatMessageAssistantAvatar(
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = settings.displaySetting.useAssistantAvatar || assistant?.useAssistantAvatar == true
-    if (message.role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar || !message.name.isNullOrBlank())) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
+    if (message.role != MessageRole.ASSISTANT) return
+    // 助手信息存在就画头像：插话等路径产生的消息可能暂时没有 modelId，
+    // 但会话的助手是确定的，不能因此把头像和名字一起吞掉
+    if (!(model != null || useAssistantAvatar || assistant != null || !message.name.isNullOrBlank())) return
+    // 只画头像；名字交给 ChatMessageAuthorName，放在正文上方第一行
+    if (!showIcon) return
+
+    val displayName = message.name?.takeIf { it.isNotBlank() }
+        ?: (assistant?.name ?: "").ifEmpty { stringResource(R.string.assistant_page_default_assistant) }
+
+    if (useAssistantAvatar && assistant != null) {
+        FramedAvatar(
+            frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = false),
+            frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
+            modifier = modifier,
         ) {
-            val displayName = message.name?.takeIf { it.isNotBlank() }
-                ?: (assistant?.name ?: "").ifEmpty { stringResource(R.string.assistant_page_default_assistant) }
-            if (useAssistantAvatar && assistant != null) {
-                if (showIcon) {
-                    FramedAvatar(
-                        frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = false),
-                        frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
-                    ) {
-                        UIAvatar(
-                            name = displayName,
-                            modifier = Modifier.size(AVATAR_BASE_SIZE),
-                            value = assistant.avatar,
-                            loading = loading,
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = displayName,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            } else if (model != null) {
-                if (showIcon) {
-                    FramedAvatar(
-                        frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = false),
-                        frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
-                    ) {
-                        AutoAIIcon(
-                            name = model.modelId,
-                            modifier = Modifier.size(AVATAR_BASE_SIZE),
-                            loading = loading
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (settings.displaySetting.showModelName) {
-                        Text(
-                            text = message.name?.takeIf { it.isNotBlank() } ?: model.displayName,
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            } else if (!message.name.isNullOrBlank()) {
-                // /sendas name= 插入的消息：无模型/头像时也显示角色名
-                if (settings.displaySetting.showModelName) {
-                    Text(
-                        text = message.name ?: "",
-                        style = MaterialTheme.typography.labelLargeEmphasized,
-                        maxLines = 1,
-                    )
-                }
-            }
+            UIAvatar(
+                name = displayName,
+                modifier = Modifier.size(AVATAR_BASE_SIZE),
+                value = assistant.avatar,
+                loading = loading,
+            )
+        }
+    } else if (model != null) {
+        FramedAvatar(
+            frameUrl = settings.displaySetting.themeIcons.avatarFrame(forUser = false),
+            frameScale = settings.displaySetting.themeIcons.avatarFrameScale,
+            modifier = modifier,
+        ) {
+            AutoAIIcon(
+                name = model.modelId,
+                modifier = Modifier.size(AVATAR_BASE_SIZE),
+                loading = loading,
+            )
         }
     }
 }

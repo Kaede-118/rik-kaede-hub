@@ -696,6 +696,24 @@ class ChatService(
         }
     }
 
+    /**
+     * 立即插话：把指定排队消息提到队首并打断当前生成，让它在本次操作后马上发出。
+     *
+     * 打断复用 stopGeneration（会暂停队列、取消任务），随后 resume 再派发，
+     * 这样即使会话因为上一次「停止」处于暂停态，插话也能发出去。
+     */
+    fun interruptQueuedMessage(conversationId: Uuid, messageId: Uuid) {
+        val session = sessionManager.getOrCreate(conversationId)
+        // MessageQueue 自己带同步，这里不用再包一层
+        val queued = session.messageQueue.takeById(messageId) ?: return
+        session.messageQueue.prepend(queued)
+        appScope.launch {
+            stopGeneration(conversationId)
+            session.messageQueue.resume()
+            dispatchNextQueuedMessage(conversationId)
+        }
+    }
+
     /** Enqueue immediately; the result belongs to this item even after edits or later turns. */
     fun enqueueVoiceMessage(conversationId: Uuid, text: String): Deferred<String?> {
         val session = sessionManager.getOrCreate(conversationId)
@@ -1665,6 +1683,22 @@ class ChatService(
                     model = model,
                     useExternalWebSearch = useExternalWebSearch,
                 ),
+                // 生成中途插话：每步工具调用结束后取一条用户的排队消息并入当前回合，
+                // 让模型下一步就能看到，而不是等整轮结束再另起一个回合。
+                steeringProvider = {
+                    val queued = sessionManager.get(conversationId)?.messageQueue?.takeNextSteerable()
+                    queued?.let {
+                        UIMessage(
+                            role = MessageRole.USER,
+                            parts = preprocessUserInputParts(
+                                it.parts,
+                                assistant,
+                                settings,
+                                conversation.modeInjectionIds,
+                            ),
+                        )
+                    }
+                },
             ).onCompletion {
                 // 取消前台服务；通知由 ChatNotificationManager 通过 AppEventBus 消费
                 fgJob?.cancel()
@@ -1679,28 +1713,44 @@ class ChatService(
                 )
                 updateConversation(conversationId, updatedConversation)
 
+                // 本轮结束：清掉「已插入」提示（消息本身已经写进对话）
+                sessionManager.get(conversationId)?.messageQueue?.clearSteering()
+
                 // 生成结束：取消 Live Update 通知，后台时发送完成通知
                 appEventBus.emit(
                     AppEvent.ChatGenerationEnded(
                         conversationId = conversationId,
                         senderName = senderName,
-                        // 通知正文取「本轮最后一次回复」：多步工具调用会产生多条助手消息，
-                        // 直接取 lastOrNull().toText() 在多步场景下会落到本轮第一条正文上，
-                        // 用户看到的永远是开头那句。这里从后往前找，遇到用户消息即停。
+                        // 通知正文取「本轮最后一次回复的最后一段正文」：
+                        // 1) 多步工具调用会产生多条助手消息，从后往前找、遇到用户消息即停；
+                        // 2) 同一条消息也可能被工具调用切成多段 Text，toText() 拼起来会落到第一段，
+                        //    所以在这条消息内部再取最后一个非空 Text。
                         contentPreview = updatedConversation.currentMessages
                             .asReversed()
                             .takeWhile { it.role != MessageRole.USER }
-                            .firstOrNull { message ->
-                                message.role == MessageRole.ASSISTANT && message.toText().isNotBlank()
+                            .firstNotNullOfOrNull { message ->
+                                if (message.role != MessageRole.ASSISTANT) {
+                                    null
+                                } else {
+                                    message.parts.asReversed()
+                                        .filterIsInstance<UIMessagePart.Text>()
+                                        .firstOrNull { it.text.isNotBlank() }
+                                        ?.text
+                                }
                             }
-                            ?.toText()?.take(50)?.trim().orEmpty(),
+                            ?.take(50)?.trim().orEmpty(),
                     )
                 )
             }.collect { chunk ->
                 when (chunk) {
                     is GenerationChunk.Messages -> {
-                        val updatedConversation = getConversationFlow(conversationId).value
-                            .updateCurrentMessages(chunk.messages)
+                        val previousConversation = getConversationFlow(conversationId).value
+                        // SNS 式分段：给新出现的 part 打首次出现时间（每段正文的「发送时间」）
+                        val stampedMessages = chunk.messages.stampNewPartTimestamps(
+                            previous = previousConversation.currentMessages,
+                        )
+                        val updatedConversation = previousConversation
+                            .updateCurrentMessages(stampedMessages)
                         updateConversation(conversationId, updatedConversation)
 
                         // 前台时停止前台 Service（用户切回来了）
@@ -3444,6 +3494,39 @@ class ChatService(
             if (session.getJob() === job) {
                 session.setJob(null, cancelPrevious = false)
             }
+        }
+    }
+}
+
+/**
+ * 给每个新出现的 part 记一个首次出现时间。
+ *
+ * 生成过程中同一位置可能被多次重写（流式文本增长），只在时间还是 0 时写入，
+ * 这样渲染端拿到的是「这段第一次出现」的时刻，而不是最后一次更新的时刻。
+ *
+ * @param previous 上一次的当前消息列表，用来判断哪些 part 是新的
+ */
+private fun List<UIMessage>.stampNewPartTimestamps(
+    previous: List<UIMessage>,
+    now: Long = System.currentTimeMillis(),
+): List<UIMessage> {
+    val previousById = previous.associateBy { it.id }
+    return map { message ->
+        val prev = previousById[message.id]
+        // 上一次已经打满同样数量的时间戳：本次没有新增 part，原样返回
+        if (prev != null &&
+            prev.parts.size == message.parts.size &&
+            prev.partTimestamps.size == message.parts.size &&
+            message.partTimestamps.size == message.parts.size
+        ) {
+            message
+        } else {
+            val times = message.partTimestamps.toMutableList()
+            while (times.size < message.parts.size) times.add(0L)
+            for (i in message.parts.indices) {
+                if (times[i] == 0L) times[i] = now
+            }
+            message.copy(partTimestamps = times)
         }
     }
 }

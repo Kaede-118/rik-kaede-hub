@@ -65,37 +65,29 @@ data class Conversation(
     }
 
     fun updateCurrentMessages(messages: List<UIMessage>): Conversation {
-        val newNodes = this.messageNodes.toMutableList()
-
-        messages.forEachIndexed { index, message ->
-            val node = newNodes
-                .getOrElse(index) { message.toMessageNode() }
-
-            val newMessages = node.messages.toMutableList()
-            var newMessageIndex = node.selectIndex
-            if (newMessages.any { it.id == message.id }) {
-                newMessages[newMessages.indexOfFirst { it.id == message.id }] = message
+        // 按消息 id 对齐节点，而不是按下标。
+        // 生成中途插话会把一条新的 USER 消息追加进 streaming 列表，
+        // 下标从此和节点错位；按下标写会把助手回复塞进前面某个用户节点里。
+        var result = this
+        messages.forEach { message ->
+            val nodes = result.messageNodes
+            val nodeIndex = nodes.indexOfFirst { node -> node.messages.any { it.id == message.id } }
+            result = if (nodeIndex >= 0) {
+                val node = nodes[nodeIndex]
+                val messageIndex = node.messages.indexOfFirst { it.id == message.id }
+                val updatedMessages = node.messages.toMutableList().apply {
+                    this[messageIndex] = message
+                }
+                result.copy(
+                    messageNodes = nodes.toMutableList().apply {
+                        this[nodeIndex] = node.copy(messages = updatedMessages)
+                    }
+                )
             } else {
-                newMessages.add(message)
-                newMessageIndex = newMessages.lastIndex
-            }
-
-            val newNode = node.copy(
-                messages = newMessages,
-                selectIndex = newMessageIndex
-            )
-
-            // 更新newNodes
-            if (index > newNodes.lastIndex) {
-                newNodes.add(newNode)
-            } else {
-                newNodes[index] = newNode
+                result.copy(messageNodes = nodes + message.toMessageNode())
             }
         }
-
-        return this.copy(
-            messageNodes = newNodes
-        )
+        return result
     }
 
     /**

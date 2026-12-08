@@ -85,12 +85,21 @@ export interface MessageDto {
   translation?: string | null;
   /** 压缩检查点：此消息是它之前全部历史的摘要，之前的消息不再发送给模型 */
   isContextCheckpoint?: boolean;
+  /** 各 part 首次出现时间（毫秒），与 parts 等长；SNS 式分段显示每段发送时间 */
+  partTimestamps?: number[];
 }
 
 export interface MessageNodeDto {
   id: string;
   messages: MessageDto[];
   selectIndex: number;
+}
+
+/** 排队中 / 已插入本轮的输入（只读提示） */
+export interface QueuedMessageDto {
+  id: string;
+  text: string;
+  hasAttachments?: boolean;
 }
 
 export interface ConversationDto {
@@ -107,6 +116,10 @@ export interface ConversationDto {
   workspaceCwd?: string | null;
   folderId?: string | null;
   createAt: number;
+  /** 生成中排队、等本轮结束后发送 */
+  queuedMessages?: QueuedMessageDto[];
+  /** 已插入当前回合的消息（模型下一步就能看到） */
+  steeringMessages?: QueuedMessageDto[];
   updateAt: number;
   isGenerating: boolean;
 }

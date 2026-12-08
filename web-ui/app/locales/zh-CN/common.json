@@ -90,7 +90,12 @@
     "role_message": "消息",
     "jump_to_message": "跳转到第 {{index}} 条{{role}}消息",
     "message_title": "第 {{index}} 条{{role}}消息",
-    "no_preview": "无可预览内容"
+    "no_preview": "无可预览内容",
+    "scroll_top": "回到顶部",
+    "previous": "上一条消息",
+    "next": "下一条消息",
+    "scroll_bottom": "回到底部",
+    "open_list": "快速跳转"
   },
   "workbench": {
     "preview": "预览",

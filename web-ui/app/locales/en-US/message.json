@@ -4,7 +4,7 @@
     "collapse_thinking": "Collapse thinking",
     "expand_thinking_steps": "Expand {{count}} thinking step(s)",
     "deep_thinking": "Deep Thinking",
-    "thinking_seconds": "Thought for {{seconds}} seconds"
+    "thinking_seconds": "Thought · {{seconds}}s"
   },
   "chat_message": {
     "copy_image": "Image",
@@ -38,6 +38,8 @@
     "step_count": "{{count}} steps",
     "total_prompt_tokens": "Total input {{value}} tokens",
     "usage_title": "Usage",
+    "waiting_response": "Waiting for model",
+    "thinking_live": "Thinking",
     "context": "Context",
     "context_with_percent": "Context {{tokens}} ({{percent}}%)",
     "context_with_tokens": "Context {{tokens}}",
@@ -63,6 +65,8 @@
     "context_checkpoint_delete_confirm": "Delete this summary? The full history will be sent to the model again."
   },
   "tool_part": {
+    "summary_thinking": "Thinking",
+    "summary_thinking_active": "Thinking…",
     "memory_create": "Create memory",
     "memory_edit": "Edit memory",
     "memory_delete": "Delete memory",
@@ -95,5 +99,10 @@
     "open_video_in_new_window": "Open video in new window",
     "audio_load_failed": "Failed to load audio: {{url}}",
     "open_audio_in_new_window": "Open audio in new window"
+  },
+  "image_part": {
+    "more": "+{{count}}",
+    "collapse": "Collapse",
+    "expand_hint": "Show all images"
   }
 }

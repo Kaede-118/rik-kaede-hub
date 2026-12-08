@@ -155,6 +155,7 @@ class RikkaHubApp : Application() {
 
         // Start WebServer if enabled in settings
         startWebServerIfEnabled()
+        syncAppIcon()
         trace("webserver done")
 
         // AI 主动发消息：进程被杀后重启时重新排程（开机场景由 ProactiveMessageReceiver 处理）
@@ -277,6 +278,24 @@ class RikkaHubApp : Application() {
                 }
             }.onFailure {
                 Log.e(TAG, "rescheduleProactiveMessageIfEnabled failed", it)
+            }
+        }
+    }
+
+    /**
+     * 启动时把设置里的桌面图标同步到 launcher alias。
+     *
+     * 升级安装不会重置 alias 的 enabled 状态，所以 manifest 默认值改了不会自己生效；
+     * 这里只在「当前启用的 alias 和设置不一致」时才动 PackageManager，避免每次启动都刷桌面图标。
+     */
+    private fun syncAppIcon() {
+        get<AppScope>().launch {
+            runCatching {
+                delay(300)
+                val icon = get<SettingsStore>().awaitLoaded().displaySetting.appIcon
+                if (!me.rerere.rikkahub.utils.AppIconSwitcher.isApplied(this@RikkaHubApp, icon)) {
+                    me.rerere.rikkahub.utils.AppIconSwitcher.apply(this@RikkaHubApp, icon)
+                }
             }
         }
     }

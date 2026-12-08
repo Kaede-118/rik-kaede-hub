@@ -159,6 +159,9 @@ class ChatVM(
 
     fun removeQueuedMessage(id: Uuid) = chatService.removeQueuedMessage(_conversationId, id)
 
+    /** 立即插话：打断当前生成，把这条排队消息提到最前马上发 */
+    fun interruptQueuedMessage(id: Uuid) = chatService.interruptQueuedMessage(_conversationId, id)
+
     fun beginEditQueuedMessage(id: Uuid) = chatService.beginEditQueuedMessage(_conversationId, id)
 
     fun finishEditQueuedMessage(id: Uuid, parts: List<UIMessagePart>?) =
