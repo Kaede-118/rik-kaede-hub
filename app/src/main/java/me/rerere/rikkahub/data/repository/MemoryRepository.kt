@@ -99,6 +99,20 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
         MemoryWriteResult.Success(null)
     }
 
+    /** 打开或关闭「每次对话都全文注入」 */
+    suspend fun setPinned(
+        assistantId: String,
+        path: String,
+        pinned: Boolean,
+    ): MemoryWriteResult = writeLock.withLock {
+        val normalized = MemoryFile.normalizePath(path) ?: return invalidPath(path)
+        val current = memoryDAO.getFile(assistantId, normalized)
+            ?: return MemoryWriteResult.Conflict(null)
+        val updated = current.copy(pinned = pinned)
+        memoryDAO.upsertFile(updated)
+        MemoryWriteResult.Success(updated.toMemoryFile())
+    }
+
     suspend fun deleteFilesOfAssistant(assistantId: String) {
         memoryDAO.deleteFilesOfAssistant(assistantId)
     }
@@ -147,6 +161,9 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
             path = normalized,
             content = content,
             updatedAt = System.currentTimeMillis(),
+            // 已有文件沿用原来的开关；新建的 profile / preferences 默认保持固定注入
+            pinned = current?.pinned
+                ?: (normalized == MemoryFile.PROFILE_PATH || normalized == MemoryFile.PREFERENCES_PATH),
         )
         memoryDAO.upsertFile(entity)
         MemoryWriteResult.Success(entity.toMemoryFile())
@@ -161,7 +178,8 @@ class MemoryRepository(private val memoryDAO: MemoryDAO) {
 val Assistant.memoryId: String
     get() = if (useGlobalMemory) MemoryRepository.GLOBAL_MEMORY_ID else id.toString()
 
-private fun MemoryFileEntity.toMemoryFile() = MemoryFile(path = path, content = content, updatedAt = updatedAt)
+private fun MemoryFileEntity.toMemoryFile() =
+    MemoryFile(path = path, content = content, updatedAt = updatedAt, pinned = pinned)
 
 // 删掉的是完整一行时连换行一起去掉，不留空行
 private fun String.replaceAt(index: Int, length: Int, replacement: String): String {

@@ -27,6 +27,7 @@ object MemoryToolNames {
     const val APPEND = "memory_append"
     const val DELETE = "memory_delete"
     const val LIST = "memory_list"
+    const val PIN = "memory_pin"
 
     /** 会改动记忆库的工具 */
     val WRITES = setOf(WRITE, STR_REPLACE, APPEND, DELETE)
@@ -203,6 +204,33 @@ fun buildMemoryTools(
             }
         }
     ),
+    Tool(
+        name = MemoryToolNames.PIN,
+        description = """
+            Turn the "inject every conversation" flag of a memory file on or off.
+            Pinned files are sent in full at the start of every conversation; unpinned files only appear in the
+            listing and have to be read with ${MemoryToolNames.READ} when needed.
+            Use it sparingly: every pinned file costs its full length in every request.
+        """.trimIndent(),
+        parameters = {
+            InputSchema.Obj(
+                properties = buildJsonObject {
+                    put("path", stringSchema("Path of the file, e.g. /topics/food.md"))
+                    put("pinned", buildJsonObject {
+                        put("type", "boolean")
+                        put("description", "true to inject the whole file in every conversation, false to leave it in the listing only")
+                    })
+                },
+                required = listOf("path", "pinned")
+            )
+        },
+        execute = { args ->
+            val path = args.string("path")
+            val pinned = (args.jsonObject["pinned"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+                ?: error("pinned must be true or false")
+            repository.setPinned(assistantId, path, pinned).toToolOutput(path)
+        }
+    ),
 )
 
 /** 这次工具调用成功改动的记忆文件路径；不是写工具、还没执行或写入被拒绝时返回 null */
@@ -240,7 +268,12 @@ private fun MemoryWriteResult.toToolOutput(path: String): List<UIMessagePart> = 
         is MemoryWriteResult.Success -> {
             val file = result.file
             put("path", file?.path ?: path)
-            if (file != null) put("version", file.version) else put("deleted", true)
+            if (file != null) {
+                put("version", file.version)
+                put("pinned", file.pinned)
+            } else {
+                put("deleted", true)
+            }
         }
 
         is MemoryWriteResult.Conflict -> putConflict(path, result.current)

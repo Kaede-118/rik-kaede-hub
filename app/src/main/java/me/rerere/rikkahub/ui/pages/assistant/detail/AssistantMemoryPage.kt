@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,6 +30,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -41,6 +43,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -150,6 +153,7 @@ fun AssistantMemoryPage(id: String) {
                         onOrganizeMemory = { vm.organizeMemory() },
                         onOpenMemory = { path -> navController.navigate(Screen.MemoryFile(vm.memoryId, path)) },
                         onDeleteMemory = { vm.deleteMemory(it) },
+                        onTogglePinned = { memory, pinned -> vm.setMemoryPinned(memory, pinned) },
                         onOpenSettings = {
                             scope.launch { pagerState.animateScrollToPage(MemoryTab.SETTINGS.ordinal) }
                         },
@@ -408,6 +412,7 @@ private fun MemoryFilesTab(
     onOrganizeMemory: () -> Unit,
     onOpenMemory: (path: String) -> Unit,
     onDeleteMemory: (MemoryFile) -> Unit,
+    onTogglePinned: (MemoryFile, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     var pendingDeleteMemory by remember { mutableStateOf<MemoryFile?>(null) }
@@ -468,16 +473,26 @@ private fun MemoryFilesTab(
                     item(
                         onClick = { onOpenMemory(memory.path) },
                         trailingContent = {
-                            ItemActionMenu(
-                                actions = listOf(
-                                    ItemAction(
-                                        text = stringResource(R.string.delete),
-                                        icon = HugeIcons.Delete01,
-                                        destructive = true,
-                                        onClick = { pendingDeleteMemory = memory },
-                                    ),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                // 是否每次对话都全文注入（与 preferences.md 原本的行为一致）
+                                Switch(
+                                    checked = memory.pinned,
+                                    onCheckedChange = { onTogglePinned(memory, it) },
                                 )
-                            )
+                                ItemActionMenu(
+                                    actions = listOf(
+                                        ItemAction(
+                                            text = stringResource(R.string.delete),
+                                            icon = HugeIcons.Delete01,
+                                            destructive = true,
+                                            onClick = { pendingDeleteMemory = memory },
+                                        ),
+                                    )
+                                )
+                            }
                         },
                         headlineContent = {
                             Text(
@@ -503,6 +518,13 @@ private fun MemoryFilesTab(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.outline,
                                 )
+                                if (memory.pinned) {
+                                    Text(
+                                        text = stringResource(R.string.assistant_page_memory_pinned),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         },
                     )

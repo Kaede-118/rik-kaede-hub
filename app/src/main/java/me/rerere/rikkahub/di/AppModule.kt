@@ -5,6 +5,8 @@ import com.google.firebase.analytics.analytics
 import com.google.firebase.crashlytics.crashlytics
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.AppScope
+import me.rerere.rikkahub.data.ai.tasks.BackgroundTaskManager
+import me.rerere.rikkahub.data.pc.PcChannelClient
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.LocalTools
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
@@ -52,6 +54,16 @@ val appModule = module {
 
     single {
         AppScope()
+    }
+
+    // 手机端后台任务（shell / AI），状态与结果落库，供 task_* 工具使用
+    single {
+        BackgroundTaskManager(get(), get(), get())
+    }
+
+    // 电脑文件通道客户端：地址与 token 从设置里读，改完不需要重启
+    single {
+        PcChannelClient(get(), get())
     }
 
     single {

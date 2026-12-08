@@ -627,6 +627,19 @@ const ChatMessageNerdLineRow = React.memo(({
     : null;
   const chips: Array<{ key: string; icon: React.ReactNode; label: string }> = [];
 
+  chips.push({
+    key: "context",
+    icon: <Layers className="size-3" />,
+    label:
+      stats.contextPercent !== null
+        ? t("chat_message.context_with_percent", {
+            tokens: formatNumber(stats.contextTokens),
+            percent: stats.contextPercent,
+          })
+        : t("chat_message.context_with_tokens", {
+            tokens: formatNumber(stats.contextTokens),
+          }),
+  });
   if (stats.steps > 1) {
     chips.push({
       key: "steps",
@@ -670,20 +683,6 @@ const ChatMessageNerdLineRow = React.memo(({
       label: t("chat_message.cost_with_value", { value: formatCost(messageCost) }),
     });
   }
-
-  chips.push({
-    key: "context",
-    icon: <Layers className="size-3" />,
-    label:
-      stats.contextPercent !== null
-        ? t("chat_message.context_with_percent", {
-            tokens: formatNumber(stats.contextTokens),
-            percent: stats.contextPercent,
-          })
-        : t("chat_message.context_with_tokens", {
-            tokens: formatNumber(stats.contextTokens),
-          }),
-  });
 
   if (stats.ttftMs !== null) {
     chips.push({
@@ -731,9 +730,9 @@ const ChatMessageNerdLineRow = React.memo(({
   // 三行固定分组，与手机端一致：
   // ① 步数 / 输入 / 输出 ② 缓存 / 成本 ③ 上下文 / 首字 / 速度 / 时长
   const lineKeys: string[][] = [
-    ["steps", "prompt", "completion"],
+    ["context", "steps", "prompt", "completion"],
     ["cache", "cost"],
-    ["context", "ttft", "speed", "duration", "total_duration"],
+    ["ttft", "speed", "duration", "total_duration"],
   ];
   // 整行为空的组直接跳过，避免缓存或成本缺失时多出一行空白
   const lines = lineKeys

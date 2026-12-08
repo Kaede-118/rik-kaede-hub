@@ -2148,6 +2148,15 @@
   <string name="setting_theme_page_primary_color">主色</string>
   <string name="setting_theme_page_secondary_color">辅色</string>
   <string name="setting_theme_page_tertiary_color">第三色</string>
+    <string name="setting_theme_page_dark_colors">深色模式配色</string>
+    <string name="setting_pc_channel">电脑文件通道</string>
+    <string name="setting_pc_channel_desc">让 AI 通过局域网读写电脑上的文件（需先在电脑上运行 rkh-pc-agent.py）</string>
+    <string name="setting_pc_channel_url">电脑地址</string>
+    <string name="setting_pc_channel_token">访问口令</string>
+    <string name="setting_theme_page_dark_colors_desc">为深色模式单独指定一套配色</string>
+    <string name="setting_theme_page_dark_primary_color">深色模式主色</string>
+    <string name="setting_theme_page_dark_secondary_color">深色模式辅色</string>
+    <string name="setting_theme_page_dark_tertiary_color">深色模式第三色</string>
   <string name="setting_theme_page_preview">预览</string>
   <string name="setting_theme_page_save">保存</string>
   <string name="setting_theme_page_dynamic_color_hint">动态颜色已开启，请在偏好设置 &gt; 主题中关闭以使用自定义主题。</string>
@@ -3202,6 +3211,7 @@
   <string name="chat_page_sort_by_create_time">按创建时间</string>
   <string name="memory_dreaming">做梦中…</string>
   <string name="assistant_page_memory_updated_at">更新于 %s</string>
+    <string name="assistant_page_memory_pinned">每次注入</string>
   <string name="assistant_page_memory_section_you">你</string>
   <string name="assistant_page_memory_section_topics">话题</string>
   <string name="assistant_page_memory_section_areas">事务</string>

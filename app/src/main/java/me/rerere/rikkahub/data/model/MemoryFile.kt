@@ -12,6 +12,8 @@ data class MemoryFile(
     val path: String,
     val content: String,
     val updatedAt: Long,
+    /** 是否每次对话都全文注入；以前固定注入的 profile / preferences 默认为 true */
+    val pinned: Boolean = false,
 ) {
     val version: String by lazy { memoryVersionOf(content) }
 
@@ -84,8 +86,7 @@ private fun String.toSingleLine(): String = replace(Regex("\\s+"), " ").trim()
 // 列表项开头的 [stated] 标记，保留前面的列表符号
 private val statedMarkerRegex = Regex("""(?m)^(\s*[-*+]\s+)\[stated\]\s*""", RegexOption.IGNORE_CASE)
 
-// 每次都全文注入的两个文件排在最前，其余目录按记忆格式约定的顺序
-private val pinnedPathOrder = listOf(MemoryFile.PROFILE_PATH, MemoryFile.PREFERENCES_PATH)
+// 目录按记忆格式约定的顺序展示
 private val directoryOrder = listOf("/", "/topics", "/areas", "/people")
 
 private fun <T> List<T>.orderOf(item: T) = indexOf(item).let { if (it < 0) size else it }
@@ -98,7 +99,8 @@ fun memoryTitleOf(name: String): String =
 
 /** 按目录分组，用于在界面上展示 */
 fun List<MemoryFile>.groupByDirectory(): List<Pair<String, List<MemoryFile>>> =
-    sortedWith(compareBy({ pinnedPathOrder.orderOf(it.path) }, { it.path }))
+    // 每次都全文注入的文件排在最前，方便在列表里一眼看到
+    sortedWith(compareBy({ if (it.pinned) 0 else 1 }, { it.path }))
         .groupBy { it.directory }
         .toList()
         .sortedWith(compareBy({ directoryOrder.orderOf(it.first) }, { it.first }))

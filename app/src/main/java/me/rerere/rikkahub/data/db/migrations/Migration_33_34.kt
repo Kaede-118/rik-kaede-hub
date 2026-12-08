@@ -12,7 +12,7 @@ import me.rerere.rikkahub.data.db.DatabaseSchemaReconciler
  */
 object Migration_33_34 : Migration(33, 34) {
     override fun migrate(db: SupportSQLiteDatabase) {
-        db.execSQL("ALTER TABLE `usage_record` ADD COLUMN `ttft_ms` INTEGER")
+        db.addColumnIfNotExists("usage_record", "ttft_ms", "INTEGER")
         // 链尾同样收拢上游脏库的结构
         DatabaseSchemaReconciler.reconcile(db)
     }

@@ -373,6 +373,49 @@ internal fun SettingPreferencesGeneralContent(vm: SettingVM, contentPadding: Pad
             }
 
             item {
+                // 电脑文件通道：填好地址与口令后，pc_* 工具才会注册给模型
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CardGroup {
+                        switchItem(
+                            checked = settings.pcChannelSetting.enabled,
+                            onCheckedChange = { enabled ->
+                                vm.updateSettings {
+                                    it.copy(pcChannelSetting = it.pcChannelSetting.copy(enabled = enabled))
+                                }
+                            },
+                            supportingContent = { Text(stringResource(R.string.setting_pc_channel_desc)) },
+                            headlineContent = { Text(stringResource(R.string.setting_pc_channel)) },
+                        )
+                    }
+                    if (settings.pcChannelSetting.enabled) {
+                        OutlinedTextField(
+                            value = settings.pcChannelSetting.baseUrl,
+                            onValueChange = { url ->
+                                vm.updateSettings {
+                                    it.copy(pcChannelSetting = it.pcChannelSetting.copy(baseUrl = url))
+                                }
+                            },
+                            label = { Text(stringResource(R.string.setting_pc_channel_url)) },
+                            placeholder = { Text("http://192.168.1.10:8765") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                        OutlinedTextField(
+                            value = settings.pcChannelSetting.token,
+                            onValueChange = { token ->
+                                vm.updateSettings {
+                                    it.copy(pcChannelSetting = it.pcChannelSetting.copy(token = token))
+                                }
+                            },
+                            label = { Text(stringResource(R.string.setting_pc_channel_token)) },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                        )
+                    }
+                }
+            }
+            item {
                 CardGroup {
                     switchItem(
                         checked = displaySetting.skipCropImage,

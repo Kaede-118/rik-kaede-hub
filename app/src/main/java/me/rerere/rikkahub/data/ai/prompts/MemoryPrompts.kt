@@ -29,6 +29,8 @@ private val MEMORY_FORMAT_PROMPT = """
     - /areas/<name>.md: ongoing things: projects, a house hunt, taxes, a class being taught. Record decisions, constraints, deadlines and current status.
     - /people/<name-or-relation>.md: people who matter for later conversations: their relationship to the user and what they are involved in together.
 
+    Each file has one flag: whether it is sent in full at the start of every conversation ("pinned"). profile.md and preferences.md start pinned; everything else starts unpinned and only shows up in the listing. Pin a file only when it must never be missed, because every pinned file costs its full length in every request. Change the flag with memory_pin; the user can also toggle it on the memory page.
+
     A fact goes in the file for the domain it belongs to, not whichever file happens to be open. Before creating a file, check the aliases in the listing; on a match, write to the existing file and add the alias. Link to other files' subjects with [[name]].
 
     ## The [stated] test
@@ -251,12 +253,27 @@ internal fun buildMemoryConsolidationInput(
 }.trimEnd()
 
 private fun StringBuilder.appendMemoryState(files: List<MemoryFile>, compact: Boolean) {
-    appendPinnedFile("profile", files.find { it.path == MemoryFile.PROFILE_PATH })
+    appendFixedFile("profile", files.find { it.path == MemoryFile.PROFILE_PATH })
     appendLine()
-    appendPinnedFile("preferences", files.find { it.path == MemoryFile.PREFERENCES_PATH })
+    appendFixedFile("preferences", files.find { it.path == MemoryFile.PREFERENCES_PATH })
     appendLine()
+
+    // 其它开启了「每次注入」的文件整篇附上，模型不用再去 memory_read
+    val otherPinned = files.filter {
+        it.pinned && it.path != MemoryFile.PROFILE_PATH && it.path != MemoryFile.PREFERENCES_PATH
+    }
+    if (otherPinned.isNotEmpty()) {
+        appendLine("<pinned_files>")
+        otherPinned.forEach { file ->
+            appendLine("<file path=\"${file.path}\" version=\"${file.version}\">")
+            appendLine(file.content.trim().ifEmpty { "(empty)" })
+            appendLine("</file>")
+        }
+        appendLine("</pinned_files>")
+        appendLine()
+    }
     appendLine("<memory_listing>")
-    val listed = files.filter { it.path != MemoryFile.PROFILE_PATH && it.path != MemoryFile.PREFERENCES_PATH }
+    val listed = files.filter { !it.pinned }
     if (listed.isEmpty()) {
         appendLine("(no files yet)")
     } else if (compact) {
@@ -268,10 +285,26 @@ private fun StringBuilder.appendMemoryState(files: List<MemoryFile>, compact: Bo
     appendLine("</memory_listing>")
 }
 
-private fun StringBuilder.appendPinnedFile(tag: String, file: MemoryFile?) {
-    appendLine("<$tag version=\"${file?.version ?: MemoryRepository.NEW_FILE_VERSION}\">")
-    appendLine(file?.content?.trim().orEmpty().ifEmpty { "(empty)" })
-    appendLine("</$tag>")
+/**
+ * profile / preferences 两个固定位置：
+ * - 文件还没建：输出一对空标签，提示模型可以写入；
+ * - 建了且开启「每次注入」：整篇给出；
+ * - 建了但关掉开关：不输出，让它像普通文件一样落在下面的清单里。
+ */
+private fun StringBuilder.appendFixedFile(tag: String, file: MemoryFile?) {
+    when {
+        file == null -> {
+            appendLine("<$tag version=\"${MemoryRepository.NEW_FILE_VERSION}\">")
+            appendLine("(empty)")
+            appendLine("</$tag>")
+        }
+
+        file.pinned -> {
+            appendLine("<$tag version=\"${file.version}\">")
+            appendLine(file.content.trim().ifEmpty { "(empty)" })
+            appendLine("</$tag>")
+        }
+    }
 }
 
 private fun MemoryFile.toListingLine(): String = buildString {

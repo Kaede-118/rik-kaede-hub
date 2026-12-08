@@ -38,6 +38,7 @@ import me.rerere.rikkahub.web.routes.eventsRoutes
 import me.rerere.rikkahub.web.routes.filesRoutes
 import me.rerere.rikkahub.web.routes.folderRoutes
 import me.rerere.rikkahub.web.routes.settingsRoutes
+import me.rerere.rikkahub.web.routes.taskRoutes
 import me.rerere.rikkahub.web.routes.workspaceRoutes
 import java.security.MessageDigest
 import java.util.Date
@@ -181,6 +182,7 @@ fun Application.configureWebApi(
                     settingsRoutes(settingsStore)
                     filesRoutes(filesManager, context)
                     workspaceRoutes(workspaceRepository)
+                    taskRoutes()
                     assetsRoutes(context)
                 }
             } else {

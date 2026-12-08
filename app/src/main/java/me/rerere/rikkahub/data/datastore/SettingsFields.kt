@@ -159,6 +159,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         ),
         jsonSafe(SECURITY_SETTING, Settings::securitySetting, { copy(securitySetting = it) }, ::SecuritySetting),
         jsonSafe(BROWSER_SETTINGS, Settings::browserSettings, { copy(browserSettings = it) }, ::BrowserSettings),
+        jsonSafe(PC_CHANNEL_SETTING, Settings::pcChannelSetting, { copy(pcChannelSetting = it) }, ::PcChannelSetting),
         plain(DEVELOPER_MODE, Settings::developerMode) { copy(developerMode = it) },
 
         // 模型选择

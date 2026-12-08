@@ -120,3 +120,9 @@ humanize_system_prompt*.md
 *归纳报告*.md
 # 本地交接/排查笔记（不进版本控制）
 docs/HANDOFF-*.md
+
+# ── 构建 / 校验日志 ──
+build-local-*.log
+compile-check.log
+ksp-schema.log
+web-build.log

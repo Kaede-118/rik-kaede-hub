@@ -2183,6 +2183,15 @@
   <string name="setting_theme_page_primary_color">Primary Color</string>
   <string name="setting_theme_page_secondary_color">Secondary Color</string>
   <string name="setting_theme_page_tertiary_color">Tertiary Color</string>
+    <string name="setting_theme_page_dark_colors">Dark Mode Colors</string>
+    <string name="setting_pc_channel">Computer file channel</string>
+    <string name="setting_pc_channel_desc">Let the AI read and write files on your computer over the LAN (run rkh-pc-agent.py there)</string>
+    <string name="setting_pc_channel_url">Computer address</string>
+    <string name="setting_pc_channel_token">Access token</string>
+    <string name="setting_theme_page_dark_colors_desc">Use a separate palette for dark mode</string>
+    <string name="setting_theme_page_dark_primary_color">Dark Primary</string>
+    <string name="setting_theme_page_dark_secondary_color">Dark Secondary</string>
+    <string name="setting_theme_page_dark_tertiary_color">Dark Tertiary</string>
   <string name="setting_theme_page_preview">Preview</string>
   <string name="setting_theme_page_save">Save</string>
   <string name="setting_theme_page_import_theme">Import</string>
@@ -3232,6 +3241,7 @@
   <string name="assistant_page_memory_dream_updated">Memory updated: %s</string>
   <string name="assistant_page_memory_dream_removed">removed %s</string>
   <string name="assistant_page_memory_updated_at">Updated %s</string>
+    <string name="assistant_page_memory_pinned">Injected every time</string>
   <string name="assistant_page_memory_section_you">You</string>
   <string name="assistant_page_memory_section_topics">Topics</string>
   <string name="assistant_page_memory_section_areas">Areas</string>

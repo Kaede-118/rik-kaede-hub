@@ -377,6 +377,21 @@ private fun buildMarkdownText(
                             append("- Call ID: `${part.toolCallId}`")
                             appendLine()
                         }
+                        // 本地执行耗时：旧消息或未执行完的工具没有起止时间，直接跳过
+                        val startedAt = part.startedAt
+                        val finishedAt = part.finishedAt
+                        if (startedAt != null && finishedAt != null) {
+                            val elapsedMs = (finishedAt - startedAt).inWholeMilliseconds
+                            if (elapsedMs >= 0) {
+                                val label = if (elapsedMs < 1000) {
+                                    "${elapsedMs}ms"
+                                } else {
+                                    "%.1fs".format(java.util.Locale.US, elapsedMs / 1000.0)
+                                }
+                                append("- Duration: $label")
+                                appendLine()
+                            }
+                        }
 
                         append("Input:")
                         appendLine()

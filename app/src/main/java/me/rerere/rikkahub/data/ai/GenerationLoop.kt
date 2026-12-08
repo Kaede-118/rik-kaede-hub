@@ -108,6 +108,9 @@ import me.rerere.rikkahub.utils.l10n
  */
 private const val TAG = "GenerationHandler"
 private const val MAX_EMPTY_RESPONSE_RETRIES = 3
+
+/** 连续只调工具、不写正文多少步后提醒模型汇报一次（只提醒当次请求，不落库） */
+private const val MAX_TOOL_ONLY_STEPS = 10
 private const val MAX_TOOL_OUTPUT_CHARS = 32 * 1024
 private const val TOOL_OUTPUT_PREVIEW_CHARS = 4 * 1024
 
@@ -161,6 +164,10 @@ class GenerationLoop(
          * 返回的 USER 消息会并入当前对话继续生成（返回 null 表示没有插话）。
          */
         steeringProvider: (suspend () -> UIMessage?)? = null,
+        /**
+         * 本轮附带的「别只调工具、先说句话」提醒：只进这次请求的系统提示，不落库、不进历史。
+         */
+        progressNudge: String? = null,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
         val providerImpl = providerManager.getProviderByType(provider)
@@ -297,7 +304,10 @@ class GenerationLoop(
             workspaceDescription = if (!tavernMode && hasTool("workspace_read", "workspace_write", "workspace_shell")) {
                 "Working directory: ${context.filesDir?.absolutePath ?: "."}"
             } else "",
-            extraInstructions = pluginSystemPromptText,
+            // progressNudge 只作用于本次请求，提醒模型别再闷头调工具
+            extraInstructions = listOfNotNull(pluginSystemPromptText, progressNudge)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n"),
             // 提示词缓存：Recent Chats 每天变化且列表随其他会话活动移动，
             // 放在系统提示（前缀最顶部）会打断全部缓存，已挪到上下文尾部（buildUserContext）
             constraints = emptyList(),
@@ -407,8 +417,33 @@ class GenerationLoop(
     // 流式期间正则改由 applyStreamingRegexTail 只跑正在生成的最后一条，避免整段历史逐 chunk 重算
     val streamingTransformers = outputTransformers.filterNot { it is RegexOutputTransformer }
 
+    // 连续「只调工具、不写正文」的步数；到阈值就在下一次请求的系统提示里提醒一句
+    var toolOnlyStreak = 0
     for (stepIndex in 0 until maxSteps) {
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
+
+            // 上一条助手消息若只有工具调用、没有正文，就累计一步；写了正文即清零
+            val lastAssistantMessage = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
+            val wroteBody = lastAssistantMessage?.parts?.any {
+                it is UIMessagePart.Text && it.text.isNotBlank()
+            } == true
+            val calledTools = lastAssistantMessage?.parts?.any { it is UIMessagePart.Tool } == true
+            toolOnlyStreak = when {
+                wroteBody -> 0
+                calledTools -> toolOnlyStreak + 1
+                else -> toolOnlyStreak
+            }
+            val progressNudge = if (!headless && toolOnlyStreak >= MAX_TOOL_ONLY_STEPS) {
+                // 只提醒一次：发完立刻清零，避免下一步又催
+                toolOnlyStreak = 0
+                l10n(
+                    "你已经连续 $MAX_TOOL_ONLY_STEPS 步只调用工具、没有向用户说明进展。这一轮先写一两句话汇报进度和下一步打算，汇报完可以继续调用工具。",
+                    "You have called tools for $MAX_TOOL_ONLY_STEPS steps in a row without saying anything to the user. " +
+                        "First write one or two sentences about progress and what you plan next; you may keep calling tools afterwards.",
+                )
+            } else {
+                null
+            }
             val stepTools = trackStatus(lazyToolsFor(conversationId, tools))
 
             // Check if we have tool calls ready to continue after user interaction.
@@ -465,6 +500,7 @@ class GenerationLoop(
                     conversationModeInjectionIds = conversationModeInjectionIds,
                     conversationLorebookIds = conversationLorebookIds,
                     headless = headless,
+                    progressNudge = progressNudge,
                     recordCacheKeepalive = recordCacheKeepalive,
                     prebuiltSystemMessages = prebuiltSystemMessages,
                     prebuiltRecentChats = prebuiltRecentChats,
@@ -749,6 +785,8 @@ class GenerationLoop(
         ragRecall: List<MemoryChunk> = emptyList(),
         headless: Boolean = false,
         recordCacheKeepalive: Boolean = false,
+        /** 「别只调工具、先说句话」的提醒：只进这次请求，不落库 */
+        progressNudge: String? = null,
     ) {
         val limitedChat = messages.limitContext(assistant.contextMessageLimit)
         // 酒馆模式：请求中只保留原版酒馆的上下文构成（角色卡/世界书/示例消息/作者注释）
@@ -840,6 +878,10 @@ class GenerationLoop(
                 addAll(prebuiltSystemMessages)
             } else if (fallbackSystem().isNotBlank()) {
                 add(UIMessage.system(prompt = fallbackSystem()))
+            }
+            // 进度提醒：系统消息只进这一次请求，不进历史、不落库
+            if (!progressNudge.isNullOrBlank()) {
+                add(UIMessage.system(prompt = progressNudge))
             }
 
             // 记忆（上游语义）：按文件组织的记忆库内容注入。

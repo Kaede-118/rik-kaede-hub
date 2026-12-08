@@ -1128,6 +1128,8 @@ private fun TopBar(
             }
         },
         actions = {
+            // 后台任务入口：有任务在跑时转圈，点开看列表与详情
+            BackgroundTaskIndicator()
             // 语音 / 视频通话：仅在 TTS 与 ASR 均已配置时显示
             val ttsReady = settings.getSelectedTTSProvider() != null
             val asrReady = settings.getSelectedASRProvider() != null

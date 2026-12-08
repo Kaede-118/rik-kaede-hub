@@ -10,10 +10,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -119,6 +122,19 @@ object ToolUIRegistry {
 internal fun JsonElement?.getStringContent(key: String): String? =
     this?.jsonObjectOrNull?.get(key)?.jsonPrimitiveOrNull?.contentOrNull
 
+/** 带复制按钮的小标签：左侧标题、右侧「复制」 */
+@Composable
+private fun CopyableLabel(text: String, onCopy: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text)
+        TextButton(onClick = onCopy) { Text("复制") }
+    }
+}
+
 /**
  * 默认工具详情: 入参与输出的 JSON 高亮展示
  *
@@ -129,6 +145,13 @@ fun DefaultToolPreview(
     context: ToolUIContext,
     headerActions: (@Composable () -> Unit)? = null,
 ) {
+    // 工具的入参与结果都允许复制：长 JSON 靠手选很难选全
+    val clipboard = LocalClipboardManager.current
+    val inputText = runCatching { JsonInstantPretty.encodeToString(context.arguments) }
+        .getOrElse { context.arguments.toString() }
+    val outputText = context.tool.output.filterIsInstance<UIMessagePart.Text>()
+        .joinToString("\n") { it.text }
+
     Column(
         modifier = Modifier
             .fillMaxHeight(0.8f)
@@ -150,11 +173,17 @@ fun DefaultToolPreview(
         }
         FormItem(
             label = {
-                Text(stringResource(R.string.chat_message_tool_call_label, toolDisplayName(context.tool.toolName, context.arguments)))
+                CopyableLabel(
+                    text = stringResource(
+                        R.string.chat_message_tool_call_label,
+                        toolDisplayName(context.tool.toolName, context.arguments),
+                    ),
+                    onCopy = { clipboard.setText(AnnotatedString(inputText)) },
+                )
             }
         ) {
             HighlightCodeBlock(
-                code = JsonInstantPretty.encodeToString(context.arguments),
+                code = inputText,
                 language = "json",
                 style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp)
             )
@@ -162,7 +191,12 @@ fun DefaultToolPreview(
         if (context.tool.output.isNotEmpty()) {
             FormItem(
                 label = {
-                    Text(stringResource(R.string.chat_message_tool_call_result))
+                    CopyableLabel(
+                        text = stringResource(R.string.chat_message_tool_call_result),
+                        onCopy = {
+                            clipboard.setText(AnnotatedString(outputText.ifBlank { inputText }))
+                        },
+                    )
                 }
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

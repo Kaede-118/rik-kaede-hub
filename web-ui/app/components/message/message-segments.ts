@@ -18,6 +18,18 @@ export type MessageSegment =
   | { kind: "emoji"; name: string; timestamp?: number }
   | { kind: "tools"; steps: ThinkingStep[] };
 
+/** bg_start / bg_wait 的 note：模型写给用户看的一句话说明 */
+function backgroundTaskNote(tool: ToolPart): string | null {
+  if (tool.toolName !== "bg_start" && tool.toolName !== "bg_wait") return null;
+  try {
+    const parsed = JSON.parse(tool.input || "{}") as { note?: unknown };
+    const note = typeof parsed.note === "string" ? parsed.note.trim() : "";
+    return note.length > 0 ? note : null;
+  } catch {
+    return null;
+  }
+}
+
 /** 把一条消息按「正文 / 工具」切成渲染段 */
 export function buildMessageSegments(
   message: MessageDto,
@@ -30,6 +42,15 @@ export function buildMessageSegments(
 
   const flushTools = () => {
     if (pendingTools.length > 0) {
+      // 后台任务工具的 note 是模型写给用户看的说明，单独成段当正文，
+      // 否则整条消息只剩折叠的工具条，看上去是空的
+      for (const step of pendingTools) {
+        if (step.type !== "tool") continue;
+        const note = backgroundTaskNote(step.tool);
+        if (note) {
+          segments.push({ kind: "text", part: { type: "text", text: note } });
+        }
+      }
       segments.push({ kind: "tools", steps: pendingTools });
       pendingTools = [];
     }

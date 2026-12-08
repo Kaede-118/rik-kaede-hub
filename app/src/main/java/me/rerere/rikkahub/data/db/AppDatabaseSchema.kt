@@ -1,16 +1,16 @@
 package me.rerere.rikkahub.data.db
 
 /**
- * 由 tools/generate_db_schema.py 从 app/schemas/.../34.json 生成，请勿手改。
+ * 由 tools/generate_db_schema.py 从 app/schemas/.../35.json 生成，请勿手改。
  *
  * 恢复旧备份时用它把暂存库的结构对齐到当前版本：迁移链只保证「能升上来的库」结构正确，
  * 上游备份或脏库仍可能缺表缺列，对齐之后 Room 的 schema 校验才会通过。
  */
 internal object AppDatabaseSchema {
-    const val VERSION = 34
+    const val VERSION = 35
 
     /** Room 为这个版本生成的 identity hash，结构对齐后写回 room_master_table。 */
-    const val IDENTITY_HASH = "975305f00861b68501508f648ba55126"
+    const val IDENTITY_HASH = "ee89caefd699016893a3e3302014ea54"
 
     class Table(
         val name: String,
@@ -44,12 +44,34 @@ internal object AppDatabaseSchema {
         ),
         Table(
             name = "memory_file",
-            createSql = "CREATE TABLE IF NOT EXISTS `memory_file` (`assistant_id` TEXT NOT NULL, `path` TEXT NOT NULL, `content` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`assistant_id`, `path`))",
+            createSql = "CREATE TABLE IF NOT EXISTS `memory_file` (`assistant_id` TEXT NOT NULL, `path` TEXT NOT NULL, `content` TEXT NOT NULL, `updated_at` INTEGER NOT NULL, `pinned` INTEGER NOT NULL, PRIMARY KEY(`assistant_id`, `path`))",
             columns = listOf(
                 "assistant_id" to "TEXT NOT NULL",
                 "path" to "TEXT NOT NULL",
                 "content" to "TEXT NOT NULL",
                 "updated_at" to "INTEGER NOT NULL",
+                "pinned" to "INTEGER NOT NULL",
+            ),
+            indices = emptyList(),
+        ),
+        Table(
+            name = "background_task",
+            createSql = "CREATE TABLE IF NOT EXISTS `background_task` (`id` TEXT NOT NULL, `type` TEXT NOT NULL, `title` TEXT NOT NULL, `payload` TEXT NOT NULL, `conversation_id` TEXT, `assistant_id` TEXT, `status` TEXT NOT NULL, `created_at` INTEGER NOT NULL, `started_at` INTEGER, `finished_at` INTEGER, `exit_code` INTEGER, `result` TEXT, `log` TEXT NOT NULL, `injected` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+            columns = listOf(
+                "id" to "TEXT NOT NULL",
+                "type" to "TEXT NOT NULL",
+                "title" to "TEXT NOT NULL",
+                "payload" to "TEXT NOT NULL",
+                "conversation_id" to "TEXT",
+                "assistant_id" to "TEXT",
+                "status" to "TEXT NOT NULL",
+                "created_at" to "INTEGER NOT NULL",
+                "started_at" to "INTEGER",
+                "finished_at" to "INTEGER",
+                "exit_code" to "INTEGER",
+                "result" to "TEXT",
+                "log" to "TEXT NOT NULL",
+                "injected" to "INTEGER NOT NULL",
             ),
             indices = emptyList(),
         ),

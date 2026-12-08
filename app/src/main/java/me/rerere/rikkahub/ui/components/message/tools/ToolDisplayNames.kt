@@ -27,6 +27,7 @@ private val exactNames = mapOf(
     "memory_append" to "追加记忆",
     "memory_delete" to "删除记忆",
     "memory_list" to "列出记忆文件",
+    "memory_pin" to "记忆注入开关",
     "conversation_read" to "读取会话记录",
     "database_query" to "数据库查询",
     // ── 网络 ──
@@ -83,6 +84,14 @@ private val exactNames = mapOf(
     "task_create" to "创建任务",
     "task_get" to "查看任务",
     "task_list" to "任务列表",
+    "background_task" to "后台任务结果",
+    "bg_start" to "启动后台任务",
+    "bg_wait" to "等待后台任务",
+    "bg_status" to "后台任务状态",
+    "bg_log" to "后台任务日志",
+    "bg_result" to "后台任务结果",
+    "bg_cancel" to "取消后台任务",
+    "bg_list" to "列出后台任务",
     "task_mgmt" to "管理任务",
     // ── 设备工具箱 ──
     "control_music" to "控制音乐",
@@ -133,6 +142,7 @@ private val prefixNames = mapOf(
     "workspace_" to "工作区",
     "memory_" to "记忆",
     "task_" to "任务",
+    "bg_" to "后台任务",
     "plugin_" to "插件",
 )
 
@@ -153,6 +163,9 @@ fun toolDisplayName(toolName: String, arguments: JsonElement? = null): String {
     val action = when (toolName) {
         "file" -> fileActionLabel(arguments)
         "device_toolbox" -> deviceToolboxLabel(arguments)
+        // 后台任务：工具条上直接显示任务名，用户不用点开才知道跑的是什么
+        "bg_start" -> taskTitleLabel(arguments)
+        "bg_wait" -> noteLabel(arguments)
         else -> null
     }
     return action?.let { "$base · $it" } ?: base
@@ -161,9 +174,26 @@ fun toolDisplayName(toolName: String, arguments: JsonElement? = null): String {
 /** [toolDisplayName] 的字符串入参重载：工具入参以 JSON 文本保存时用这个。 */
 fun toolDisplayName(toolName: String, input: String?): String {
     // 只有元工具需要看参数，其余工具直接返回名字，避免每帧都解析一遍 JSON
-    if (toolName != "file" && toolName != "device_toolbox") return baseToolDisplayName(toolName)
+    if (toolName != "file" && toolName != "device_toolbox" && toolName != "bg_start" && toolName != "bg_wait") {
+        return baseToolDisplayName(toolName)
+    }
     val arguments = input?.let { text -> runCatching { displayJson.parseToJsonElement(text) }.getOrNull() }
     return toolDisplayName(toolName, arguments)
+}
+
+/** bg_start 的工具条名字：优先任务标题，其次命令或提示词的首行（截断到 24 字） */
+private fun taskTitleLabel(arguments: JsonElement): String? {
+    val obj = arguments as? JsonObject ?: return null
+    fun field(key: String): String? =
+        (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+    val raw = field("title") ?: field("command") ?: field("prompt") ?: return null
+    return raw.lineSequence().firstOrNull()?.take(24)?.takeIf { it.isNotBlank() }
+}
+
+/** bg_* 工具的 note 参数：模型写给用户看的一句话，直接当工具条名字 */
+private fun noteLabel(arguments: JsonElement): String? {
+    val obj = arguments as? JsonObject ?: return null
+    return (obj["note"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(24)?.takeIf { it.isNotBlank() }
 }
 
 private fun baseToolDisplayName(toolName: String): String {

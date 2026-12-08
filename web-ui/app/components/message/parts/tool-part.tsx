@@ -8,6 +8,7 @@ import {
   BookX,
   Check,
   Clipboard,
+  Copy,
   ClipboardPaste,
   Clock3,
   Globe,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 
 import Markdown from "~/components/markdown/markdown";
+import { copyTextToClipboard } from "~/lib/clipboard";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import {
@@ -161,15 +163,53 @@ export function getToolTitle(
 
   if (toolName === TOOL_NAMES.ASK_USER) return t("tool_part.ask_user_title");
 
+  // 后台任务：工具条上直接显示任务名或等待说明，不用点开才知道跑的是什么
+  if (toolName === "bg_start" || toolName === "bg_wait") {
+    const note = getStringField(args, "note")?.trim();
+    if (note) {
+      return toolDisplayName(toolName, args, language) + " · " + note.slice(0, 24);
+    }
+  }
+  if (toolName === "bg_start") {
+    const raw =
+      getStringField(args, "title") ??
+      getStringField(args, "command") ??
+      getStringField(args, "prompt") ??
+      "";
+    const short = raw.split("\n")[0]?.trim().slice(0, 24);
+    const base = toolDisplayName(toolName, args, language);
+    return short ? base + " · " + short : base;
+  }
+
   // 未命中专用翻译时用与手机端一致的中文映射；非中文环境会转成可读的英文名
   return toolDisplayName(toolName, args, language);
 }
 
 function JsonBlock({ value }: { value: unknown }) {
+  const [copied, setCopied] = React.useState(false);
+  const text = React.useMemo(() => toJsonString(value), [value]);
+
+  // 工具参数与结果都走这里，复制按钮一起覆盖
+  const handleCopy = React.useCallback(async () => {
+    await copyTextToClipboard(text);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  }, [text]);
+
   return (
-    <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 text-xs">
-      {toJsonString(value)}
-    </pre>
+    <div className="relative">
+      <button
+        className="absolute top-1.5 right-1.5 rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        onClick={() => void handleCopy()}
+        title="复制"
+        type="button"
+      >
+        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      </button>
+      <pre className="max-h-64 overflow-auto rounded-md border bg-muted/30 p-3 pr-9 text-xs">
+        {text}
+      </pre>
+    </div>
   );
 }
 

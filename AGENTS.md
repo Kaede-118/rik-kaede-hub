@@ -57,6 +57,15 @@ adb install -r app\build\outputs\apk\localRelease\app-localRelease.apk
 - **本地/分叉构建必须先设 `$env:HDGUARD_SKIP_CHECK='true'`**：签名口令推导的因子不可能等于 `app/build.gradle.kts` 里的 `HD_GUARD_EXPECTED_FACTOR`（那是上游密钥），不设会直接中断构建。代价是该 APK 无法解密 v2 加密插件，其余功能不受影响。
 - `-Phdguard.skipCheck=true` 在 pwsh 里会被拆成两个参数，别用命令行写法。
 - AGP 拒绝非 ASCII 路径，`gradle.properties` 已设 `android.overridePathCheck=true`。
+- **构建必须把 java 进程降优先级，别把小枫的电脑卡死**：构建用后台任务启动，启动后立刻把所有 `java` 进程（gradle daemon / kotlin daemon / R8）设为 `BelowNormal` —— 空闲时仍全速，他前台打游戏或看视频时会自动让路。线程数不用限制，并行编译更快。
+
+  ```powershell
+  # 构建前后各跑一次：构建前降常驻 daemon，构建开始几秒后再降一次新起的子进程
+  Get-Process -Name java -ErrorAction SilentlyContinue | ForEach-Object { try { $_.PriorityClass = 'BelowNormal' } catch {} }
+  ```
+
+- **构建结束顺手停掉守护进程**：`gradlew --stop` 会带走 Gradle daemon；Kotlin 编译守护（`kotlin-build-tools`，CPU 0 但常吃 500MB）若还在，直接 `Stop-Process` 掉。实测一次完整构建后两者合计常驻 7GB 上下，小枫会明显感到卡。
+
 - 不要用 `Select-Object -First N` 截断 gradle 输出（会提前关掉管道），需要限输出就先重定向到文件再读。
 - WebUI 构建报 `remove ...\Temp\esbuild-...: Access is denied` 时，把 `$env:TMP` / `$env:TEMP` 指到 `%USERPROFILE%\.dsh\temp\node-tmp` 再构建（esbuild 临时文件被占用或被权限拦）。
 - 改了 Room 实体（加表/列、升版本）时按两阶段构建：① `.gradlew :app:kspLocalReleaseKotlin` 让 Room 导出新 `app/schemas/.../<版本>.json`；② `$env:PYTHONUTF8='1'; python tools/generate_db_schema.py` 更新 `AppDatabaseSchema.kt` / identity hash；③ 再完整 `assembleLocalRelease`。顺序反了的话，迁移里的结构收敛会按旧 schema 把新列删掉，启动即 schema 校验失败。

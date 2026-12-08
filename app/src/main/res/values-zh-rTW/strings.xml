@@ -1902,6 +1902,15 @@
   <string name="setting_theme_page_primary_color">主色</string>
   <string name="setting_theme_page_secondary_color">輔色</string>
   <string name="setting_theme_page_tertiary_color">第三色</string>
+    <string name="setting_theme_page_dark_colors">深色模式配色</string>
+    <string name="setting_pc_channel">電腦檔案通道</string>
+    <string name="setting_pc_channel_desc">讓 AI 透過區域網路讀寫電腦上的檔案（需先在電腦上執行 rkh-pc-agent.py）</string>
+    <string name="setting_pc_channel_url">電腦位址</string>
+    <string name="setting_pc_channel_token">存取口令</string>
+    <string name="setting_theme_page_dark_colors_desc">為深色模式單獨指定一套配色</string>
+    <string name="setting_theme_page_dark_primary_color">深色模式主色</string>
+    <string name="setting_theme_page_dark_secondary_color">深色模式輔色</string>
+    <string name="setting_theme_page_dark_tertiary_color">深色模式第三色</string>
   <string name="setting_theme_page_preview">預覽</string>
   <string name="setting_theme_page_save">儲存</string>
   <string name="setting_theme_page_dynamic_color_hint">動態顏色已開啟，請在偏好設定 &gt; 主題中關閉以使用自訂主題。</string>
@@ -2966,6 +2975,7 @@
   <string name="chat_page_sort_by_create_time">依建立時間</string>
   <string name="memory_dreaming">做夢中…</string>
   <string name="assistant_page_memory_updated_at">更新於 %s</string>
+    <string name="assistant_page_memory_pinned">每次注入</string>
   <string name="assistant_page_memory_section_you">你</string>
   <string name="assistant_page_memory_section_topics">主題</string>
   <string name="assistant_page_memory_section_areas">事務</string>

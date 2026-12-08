@@ -6,6 +6,7 @@ import {
   ConversationQuickJump,
   getConversationMessageAnchorId,
 } from "~/components/conversation-quick-jump";
+import { BackgroundTasksButton } from "~/components/background-tasks";
 import { ConversationSidebar } from "~/components/conversation-sidebar";
 import {
   Conversation,
@@ -1352,6 +1353,7 @@ function ConversationsPageInner() {
               </div>
             ) : null}
           </div>
+          <BackgroundTasksButton />
         </div>
 
         {!isMobile ? (

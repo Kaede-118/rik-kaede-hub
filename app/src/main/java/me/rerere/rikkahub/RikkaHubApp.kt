@@ -97,6 +97,15 @@ class RikkaHubApp : Application() {
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule, pluginModule)
         }
         trace("koin done")
+        // 后台任务恢复：上次被杀时没跑完的标记为中断，已完成但没注入会话的补注入并继续生成
+        runCatching {
+            val backgroundTasks = org.koin.java.KoinJavaComponent.get<me.rerere.rikkahub.data.ai.tasks.BackgroundTaskManager>(
+                me.rerere.rikkahub.data.ai.tasks.BackgroundTaskManager::class.java
+            )
+            val appScope = org.koin.java.KoinJavaComponent.get<AppScope>(AppScope::class.java)
+            appScope.launch(Dispatchers.IO) { backgroundTasks.recoverOnStartup() }
+        }
+        trace("background tasks recovered")
         this.createNotificationChannel()
         trace("notification done")
 

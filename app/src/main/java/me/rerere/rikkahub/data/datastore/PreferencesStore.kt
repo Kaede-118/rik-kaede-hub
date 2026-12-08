@@ -118,6 +118,7 @@ val MODEL_PRICES = stringPreferencesKey("model_prices")
         val PROACTIVE_MESSAGE_SETTING = stringPreferencesKey("proactive_message_setting")
         val SECURITY_SETTING = stringPreferencesKey("security_setting")
         val BROWSER_SETTINGS = stringPreferencesKey("browser_settings")
+    val PC_CHANNEL_SETTING = stringPreferencesKey("pc_channel_setting")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
 
         // 模型选择

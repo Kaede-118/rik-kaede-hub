@@ -26,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -35,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -471,6 +473,84 @@ private fun CustomThemeEditSheet(
                     }
                 )
 
+                HorizontalDivider()
+
+                // 深色模式配色：默认关闭（沿用浅色种子）；开启后可单独指定深色种子色
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.setting_theme_page_dark_colors),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = stringResource(R.string.setting_theme_page_dark_colors_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = currentTheme.hasDarkOverride(),
+                        onCheckedChange = { enabled ->
+                            currentTheme = if (enabled) {
+                                // 开启时先用浅色主色当深色种子，视觉上与开启前完全一致，再由用户调整
+                                currentTheme.copy(darkPrimaryColorArgb = currentTheme.primaryColorArgb)
+                            } else {
+                                currentTheme.copy(
+                                    darkPrimaryColorArgb = null,
+                                    darkSecondaryColorArgb = null,
+                                    darkTertiaryColorArgb = null,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                if (currentTheme.hasDarkOverride()) {
+                    Text(
+                        text = stringResource(R.string.setting_theme_page_dark_primary_color),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    ColorPickerRow(
+                        color = Color((currentTheme.darkPrimaryColorArgb ?: currentTheme.primaryColorArgb).toInt()),
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(darkPrimaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
+                        }
+                    )
+
+                    Text(
+                        text = stringResource(R.string.setting_theme_page_dark_secondary_color),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    ColorPickerRow(
+                        color = if (currentTheme.darkSecondaryColorArgb != null) {
+                            Color(currentTheme.darkSecondaryColorArgb!!.toInt())
+                        } else {
+                            Color(currentTheme.generateColorScheme(true).secondary.toArgb())
+                        },
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(darkSecondaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
+                        }
+                    )
+
+                    Text(
+                        text = stringResource(R.string.setting_theme_page_dark_tertiary_color),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    ColorPickerRow(
+                        color = if (currentTheme.darkTertiaryColorArgb != null) {
+                            Color(currentTheme.darkTertiaryColorArgb!!.toInt())
+                        } else {
+                            Color(currentTheme.generateColorScheme(true).tertiary.toArgb())
+                        },
+                        onColorChange = {
+                            currentTheme = currentTheme.copy(darkTertiaryColorArgb = it.toArgb().toLong() and 0xFFFFFFFFL)
+                        }
+                    )
+                }
+
                 ThemePreview(currentTheme)
             }
 
@@ -682,9 +762,6 @@ private fun formatHslCode(hue: Float, saturation: Float, lightness: Float): Stri
 
 @Composable
 private fun ThemePreview(theme: CustomTheme) {
-    val darkMode = LocalDarkMode.current
-    val scheme = theme.generateColorScheme(darkMode)
-
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -692,33 +769,50 @@ private fun ThemePreview(theme: CustomTheme) {
             text = stringResource(R.string.setting_theme_page_preview),
             style = MaterialTheme.typography.titleSmall,
         )
+        // 浅色与深色并排展示，方便对比两套配色是否协调
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(scheme.surface)
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ColorSwatch(scheme.primary, "P")
-            ColorSwatch(scheme.secondary, "S")
-            ColorSwatch(scheme.tertiary, "T")
-            ColorSwatch(scheme.primaryContainer, "PC")
-            ColorSwatch(scheme.secondaryContainer, "SC")
-            ColorSwatch(scheme.surface, "Sf")
+            ThemePreviewCard(theme = theme, dark = false, modifier = Modifier.weight(1f))
+            ThemePreviewCard(theme = theme, dark = true, modifier = Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun ColorSwatch(color: Color, label: String) {
+private fun ThemePreviewCard(theme: CustomTheme, dark: Boolean, modifier: Modifier = Modifier) {
+    val scheme = theme.generateColorScheme(dark)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(scheme.surface)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ColorSwatch(scheme.primary, "P", scheme.onSurfaceVariant)
+            ColorSwatch(scheme.secondary, "S", scheme.onSurfaceVariant)
+            ColorSwatch(scheme.tertiary, "T", scheme.onSurfaceVariant)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ColorSwatch(scheme.primaryContainer, "PC", scheme.onSurfaceVariant)
+            ColorSwatch(scheme.secondaryContainer, "SC", scheme.onSurfaceVariant)
+            ColorSwatch(scheme.surface, "Sf", scheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ColorSwatch(color: Color, label: String, labelColor: Color) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Canvas(
             modifier = Modifier
-                .size(32.dp)
+                .size(28.dp)
                 .clip(CircleShape)
         ) {
             drawCircle(color = color)
@@ -726,7 +820,7 @@ private fun ColorSwatch(color: Color, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = labelColor,
         )
     }
 }

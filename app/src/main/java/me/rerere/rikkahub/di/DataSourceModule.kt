@@ -151,6 +151,10 @@ val dataSourceModule = module {
     }
 
     single {
+        get<AppDatabase>().backgroundTaskDao()
+    }
+
+    single {
         get<AppDatabase>().memoryConsolidationDao()
     }
 

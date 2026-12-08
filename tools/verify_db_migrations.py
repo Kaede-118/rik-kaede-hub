@@ -477,6 +477,29 @@ def hw_32_33(conn):
     align_to_target(conn)
 
 
+
+def hw_33_34(conn):
+    """对应 Kotlin 的 Migration_33_34：usage_record 增加 ttft_ms（幂等）。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(`usage_record`)")}
+    if "ttft_ms" not in columns:
+        conn.execute("ALTER TABLE `usage_record` ADD COLUMN `ttft_ms` INTEGER")
+
+
+def hw_34_35(conn):
+    """对应 Kotlin 的 Migration_34_35：memory_file 增加 pinned，并新建后台任务表（幂等）。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(`memory_file`)")}
+    if "pinned" not in columns:
+        conn.execute("ALTER TABLE `memory_file` ADD COLUMN `pinned` INTEGER NOT NULL DEFAULT 0")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS `background_task` ("
+        "`id` TEXT NOT NULL, `type` TEXT NOT NULL, `title` TEXT NOT NULL, `payload` TEXT NOT NULL, "
+        "`conversation_id` TEXT, `assistant_id` TEXT, `status` TEXT NOT NULL, `created_at` INTEGER NOT NULL, "
+        "`started_at` INTEGER, `finished_at` INTEGER, `exit_code` INTEGER, `result` TEXT, "
+        "`log` TEXT NOT NULL, `injected` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+    )
+    align_to_target(conn)
+
+
 HANDWRITTEN = {
     (6, 7): hw_6_7,
     (11, 12): hw_11_12,
@@ -496,6 +519,8 @@ HANDWRITTEN = {
     (30, 31): hw_30_31,
     (31, 32): hw_31_32,
     (32, 33): hw_32_33,
+    (33, 34): hw_33_34,
+    (34, 35): hw_34_35,
 }
 
 

@@ -202,6 +202,9 @@ sealed class LocalToolOption {
     @Serializable
     @SerialName("emoji_pack")
     data object EmojiPack : LocalToolOption()
+
+    /** 电脑文件通道（需要设置里配好地址与 token） */
+    data object PcChannel : LocalToolOption()
 }
 
 class LocalTools(
@@ -665,4 +668,5 @@ fun LocalToolOption.groupId(): String = when (this) {
     LocalToolOption.UsageStats -> "usage"
     LocalToolOption.ModelPrice -> "usage"
     LocalToolOption.EmojiPack -> "emoji"
+    LocalToolOption.PcChannel -> "pc"
 }

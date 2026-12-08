@@ -37,6 +37,7 @@ internal object AppDatabaseMigrations {
         Migration_31_32,
         Migration_32_33,
         Migration_33_34,
+        Migration_34_35,
     )
 
     /** 显式链能覆盖的最低版本。 */

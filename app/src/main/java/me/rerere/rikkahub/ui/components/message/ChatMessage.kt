@@ -461,10 +461,14 @@ fun ChatMessage(
             val hasTextContent = message.parts.any {
                 it is UIMessagePart.Text && it.text.isNotBlank()
             }
-            val showActions = if (loading) {
-                hasTextContent
-            } else {
-                !message.parts.isEmptyUIMessage()
+            // 后台任务完成时注入的工具结果不挂操作条：它既不能编辑也不该重试
+            val isInjectedTaskResult = message.parts.isNotEmpty() && message.parts.all {
+                it is UIMessagePart.Tool && it.toolName == "background_task"
+            }
+            val showActions = when {
+                isInjectedTaskResult -> false
+                loading -> hasTextContent
+                else -> !message.parts.isEmptyUIMessage()
             }
 
             val motionScheme = MaterialTheme.motionScheme
@@ -594,13 +598,32 @@ private sealed interface ChatSegment {
 
 /** 按渲染顺序把 parts 切成段（复用 groupMessageParts 的分组规则） */
 private fun List<UIMessagePart>.toChatSegments(): List<ChatSegment> =
-    groupMessageParts().map { block ->
+    groupMessageParts().flatMap { block ->
         when (block) {
-            is MessagePartBlock.ContentBlock -> ChatSegment.Content(block.part, block.index)
-            is MessagePartBlock.ChartBlock -> ChatSegment.Content(block.tool, block.index)
-            is MessagePartBlock.ThinkingBlock -> ChatSegment.Tools(block.steps)
+            is MessagePartBlock.ContentBlock -> listOf(ChatSegment.Content(block.part, block.index))
+            is MessagePartBlock.ChartBlock -> listOf(ChatSegment.Content(block.tool, block.index))
+            is MessagePartBlock.ThinkingBlock -> buildList<ChatSegment> {
+                // 后台任务工具带了 note：那是模型写给用户看的说明，单独成段当正文，
+                // 否则整条消息只剩折叠的工具条，看上去是空的
+                block.steps.forEach { step ->
+                    val tool = (step as? ThinkingStep.ToolStep)?.tool
+                    val note = tool?.backgroundTaskNote()
+                    if (note != null) {
+                        add(ChatSegment.Content(UIMessagePart.Text(note), block.steps.indexOf(step)))
+                    }
+                }
+                add(ChatSegment.Tools(block.steps))
+            }
         }
     }
+
+/** bg_start / bg_wait 的 note：模型写给用户看的一句话说明 */
+private fun UIMessagePart.Tool.backgroundTaskNote(): String? {
+    if (toolName != "bg_start" && toolName != "bg_wait") return null
+    return runCatching {
+        inputAsJson().jsonObject["note"]?.jsonPrimitive?.content
+    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+}
 
 /** 一行摘要文本：思考（×N）· 工具名 ×N，按出现顺序 */
 private fun summarizeThinkingSteps(steps: List<ThinkingStep>, loading: Boolean): String {

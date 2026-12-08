@@ -96,7 +96,11 @@ import me.rerere.rikkahub.data.ai.tools.createSkillTools
 import me.rerere.rikkahub.data.ai.tools.LazyToolGroups
 import me.rerere.rikkahub.data.ai.tools.buildLoadToolsTool
 import me.rerere.rikkahub.data.ai.tools.createFileTools
+import me.rerere.rikkahub.data.ai.tasks.BackgroundTaskManager
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
+import me.rerere.rikkahub.data.ai.tools.createBackgroundTaskTools
+import me.rerere.rikkahub.data.ai.tools.createPcChannelTools
+import me.rerere.rikkahub.data.pc.PcChannelClient
 import me.rerere.rikkahub.data.ai.tools.createShellTools
 import me.rerere.rikkahub.data.ai.tools.createPythonTool
 import me.rerere.rikkahub.data.ai.tools.createDatabaseQueryTool
@@ -320,6 +324,16 @@ class ChatService(
 
     private val database: AppDatabase by lazy {
         KoinJavaComponent.get<AppDatabase>(AppDatabase::class.java)
+    }
+
+    // 后台任务执行器：装配工具和任务完成后注入会话都要用，懒取避免构造顺序耦合
+    private val backgroundTaskManager: BackgroundTaskManager by lazy {
+        KoinJavaComponent.get<BackgroundTaskManager>(BackgroundTaskManager::class.java)
+    }
+
+    // 电脑文件通道客户端；只有设置里填好地址与 token 时才会把工具注册给模型
+    private val pcChannelClient: PcChannelClient by lazy {
+        KoinJavaComponent.get<PcChannelClient>(PcChannelClient::class.java)
     }
 
     // 错误状态
@@ -821,6 +835,59 @@ class ChatService(
         }
         session.setJob(job)
         return job
+    }
+
+    /**
+     * 后台任务结束：把结果作为一条 TOOL 消息追加到会话，然后让模型接着生成。
+     *
+     * 如果当前正在生成，先等这一轮结束再注入，避免打断正在进行的回复。
+     */
+    fun injectBackgroundTaskResult(
+        conversationId: Uuid,
+        toolCallId: String,
+        toolName: String,
+        title: String,
+        statusText: String,
+        text: String,
+    ) {
+        if (text.isBlank()) return
+        val session = sessionManager.getOrCreate(conversationId)
+        val previousJob = session.getJob()
+        val job = appScope.launch {
+            try {
+                runCatching { previousJob?.join() }
+                // 注入不清理「未执行工具」：模型可能正卡在 bg_wait 里等结果，
+                // 那一步会在本轮正常结束后自行收尾，不能在这里被标成「被中断」
+                val currentConversation = session.state.value
+                val toolPart = UIMessagePart.Tool(
+                    toolCallId = toolCallId,
+                    toolName = toolName,
+                    // 工具条要显示任务名与状态，别只剩一个「后台任务结果」
+                    input = buildJsonObject {
+                        put("title", title)
+                        put("status_text", statusText)
+                    }.toString(),
+                    output = listOf(UIMessagePart.Text(text.take(8000))),
+                    finishedAt = kotlin.time.Clock.System.now(),
+                )
+                saveConversation(
+                    conversationId,
+                    currentConversation.copy(
+                        messageNodes = currentConversation.messageNodes + UIMessage(
+                            role = MessageRole.TOOL,
+                            parts = listOf(toolPart),
+                        ).toMessageNode(),
+                    ),
+                )
+                // 注入后立刻让模型接着生成（本轮若已结束，这一步会正常开新一轮）
+                handleMessageComplete(conversationId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                addError(e, conversationId)
+            }
+        }
+        session.setJob(job)
     }
 
     /**
@@ -1855,7 +1922,7 @@ class ChatService(
         return tool.copy(
             output = listOf(
                 UIMessagePart.Text(
-                    """{"status":"cancelled","error":"Generation cancelled by user before tool execution completed."}"""
+                    """{"status":"not_executed","error":"This tool did not run: the turn was interrupted (app restart, stop, or a newer turn replaced it). Call it again if you still need the result."}"""
                 )
             )
         )
@@ -1979,6 +2046,12 @@ class ChatService(
             add(createWebFetchTool())
             if (assistant.localTools.contains(LocalToolOption.TaskTools)) {
                 addAll(createTaskTools())
+                // 后台任务：shell 命令与 AI 子任务，派活即返回 id，结果自动注入并继续生成
+                addAll(createBackgroundTaskTools(backgroundTaskManager, conversationId))
+            }
+            // 电脑文件通道：配好地址与 token 才注册，避免模型调用时报未配置
+            if (settings.pcChannelSetting.isUsable) {
+                addAll(createPcChannelTools(pcChannelClient))
             }
             if (assistant.enabledSkills.isNotEmpty()) {
                 addAll(
