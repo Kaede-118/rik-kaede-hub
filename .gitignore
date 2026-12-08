@@ -126,3 +126,4 @@ build-local-*.log
 compile-check.log
 ksp-schema.log
 web-build.log
+web-typecheck.log
