@@ -112,7 +112,8 @@ function getNodeText(node: React.ReactNode): string {
   return "";
 }
 
-export default function Markdown({
+/** 渲染一段 Markdown（单块）：分块外壳会在流式时把长文按块喂进来 */
+function MarkdownContent({
   content,
   className,
   onClickCitation,
@@ -254,4 +255,78 @@ export default function Markdown({
       </Streamdown>
     </div>
   );
+}
+
+/**
+ * 把 Markdown 按空行切成块，代码围栏内不切。
+ *
+ * 流式渲染时文档会越来越长，每来一次更新就整篇重新解析，主线程被占满，
+ * 回复会被拖后好几秒才显示出来。按块切开后，前面已完成的块内容不再变化，
+ * 配合 memo 复用它们，只有正在增长的尾块需要重新解析。
+ */
+function splitMarkdownBlocks(content: string): string[] {
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let fence: string | null = null;
+
+  const flush = () => {
+    if (current.length > 0) {
+      blocks.push(current.join("\n"));
+      current = [];
+    }
+  };
+
+  for (const line of content.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      const marker = trimmed.slice(0, 3);
+      if (fence === null) {
+        fence = marker;
+      } else if (marker === fence) {
+        fence = null;
+      }
+      current.push(line);
+      continue;
+    }
+    if (fence === null && line.trim() === "") {
+      flush();
+      continue;
+    }
+    current.push(line);
+  }
+  flush();
+  return blocks;
+}
+
+/** 单块渲染器：只比较块内容，其它 props 的引用变化不触发重渲染 */
+const MarkdownBlockView = React.memo(
+  function MarkdownBlockView(props: MarkdownProps & { block: string }) {
+    const { block, ...rest } = props;
+    return <MarkdownContent {...rest} content={block} />;
+  },
+  (prev, next) => prev.block === next.block && prev.isAnimating === next.isAnimating,
+);
+
+export default function Markdown(props: MarkdownProps) {
+  // 流式与完成后都分块：流式时前面的块不重解析，完成后也逐块增量渲染
+  const blocks = React.useMemo(() => splitMarkdownBlocks(props.content), [props.content]);
+
+  // 块太少没有收益，反而多一层组件
+  if (blocks.length >= 3) {
+    const lastIndex = blocks.length - 1;
+    return (
+      <>
+        {blocks.map((block, index) => (
+          <MarkdownBlockView
+            key={index}
+            {...props}
+            block={block}
+            isAnimating={index === lastIndex}
+          />
+        ))}
+      </>
+    );
+  }
+
+  return <MarkdownContent {...props} />;
 }
