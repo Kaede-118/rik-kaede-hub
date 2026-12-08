@@ -13,6 +13,7 @@ import {
   ConversationContent,
   ConversationEmptyState,
   ConversationScrollButton,
+  ConversationScrollContext,
 } from "~/components/extended/conversation";
 import { ChatInput } from "~/components/input/chat-input";
 import { QueuedMessagesBar } from "~/components/input/queued-messages-bar";
@@ -727,6 +728,47 @@ const ConversationTimeline = React.memo(
     const awaitingFirstChunk = isGenerating && !hasAssistantContent;
     const canQuickJump =
       Boolean(activeId) && !detailLoading && !detailError && selectedNodeMessages.length > 1;
+
+    // ── 消息窗口化 ──
+    // 长会话动辄三四百条消息、近千个 Markdown 节点，全塞进 DOM 后每次流式更新
+    // 主线程都要遍历一遍（实测生成期间几乎排满，网页端比移动端晚十几秒）。
+    // 这里只渲染末尾一段，向上滚动再逐步补更早的消息。
+    const INITIAL_WINDOW = 40;
+    const LOAD_STEP = 40;
+    const scrollContext = React.useContext(ConversationScrollContext);
+    // null 表示「自动贴末尾窗口」：首次加载时消息还没到，拿不到长度，
+    // 用 null 兜底可以避免先渲染全量再收缩（那一帧就是卡顿的来源之一）
+    const [visibleStart, setVisibleStart] = React.useState<number | null>(null);
+    const sentinelRef = React.useRef<HTMLDivElement | null>(null);
+    const windowStart =
+      visibleStart ?? Math.max(0, selectedNodeMessages.length - INITIAL_WINDOW);
+
+    // 切换会话时回到末尾窗口；追加新消息时 windowStart 不变（slice 会自动包含新消息）
+    React.useEffect(() => {
+      setVisibleStart(null);
+    }, [activeId]);
+
+    // 顶部哨兵进入视野就补一段更早的消息，并补偿滚动位置避免视图跳动
+    React.useEffect(() => {
+      const sentinel = sentinelRef.current;
+      const scroller = scrollContext?.ref.current;
+      if (!sentinel || !scroller || windowStart === 0) return;
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (!entries[0]?.isIntersecting) return;
+          const beforeHeight = scroller.scrollHeight;
+          const beforeTop = scroller.scrollTop;
+          setVisibleStart(Math.max(0, windowStart - LOAD_STEP));
+          requestAnimationFrame(() => {
+            scroller.scrollTop = beforeTop + (scroller.scrollHeight - beforeHeight);
+          });
+        },
+        { root: scroller, rootMargin: "300px 0px" },
+      );
+      observer.observe(sentinel);
+      return () => observer.disconnect();
+    }, [windowStart, scrollContext]);
     const assistant = React.useMemo(() => {
       if (!settings || !conversationAssistantId) return null;
       return settings.assistants.find((item) => item.id === conversationAssistantId) ?? null;
@@ -800,10 +842,18 @@ const ConversationTimeline = React.memo(
               description={t("conversations.empty_state.no_message_description")}
             />
           )}
+          {!detailLoading && !detailError && activeId && windowStart > 0 && (
+            // 哨兵：滚到顶部时自动补一段更早的消息
+            <div ref={sentinelRef} className="py-2 text-center text-xs text-muted-foreground">
+              向上滚动查看更早的消息
+            </div>
+          )}
           {!detailLoading &&
             !detailError &&
             activeId &&
-            selectedNodeMessages.map(({ node, message }, index) => {
+            selectedNodeMessages.slice(windowStart).map(({ node, message }, offset) => {
+              // index 用完整列表的下标：isLastMessage 等判断不能按窗口内的偏移算
+              const index = windowStart + offset;
               const model = message.modelId ? (modelById.get(message.modelId) ?? null) : null;
 
               return (
@@ -841,6 +891,13 @@ const ConversationTimeline = React.memo(
               role: message.role,
               preview: getQuickJumpPreview(message, t),
             }))}
+            onBeforeJump={(messageId) => {
+              // 目标落在渲染窗口外时先把窗口扩过去，否则锚点还不存在、滚不过去
+              const targetIndex = selectedNodeMessages.findIndex((item) => item.message.id === messageId);
+              if (targetIndex >= 0 && targetIndex < windowStart) {
+                setVisibleStart(Math.max(0, targetIndex - 5));
+              }
+            }}
           />
         ) : null}
         <ConversationScrollButton />

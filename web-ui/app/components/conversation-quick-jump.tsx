@@ -17,6 +17,8 @@ export interface ConversationQuickJumpItem {
 
 interface ConversationQuickJumpProps {
   items: ConversationQuickJumpItem[];
+  /** 跳转前回调：消息列表做了窗口化，目标可能在视口外还没渲染 */
+  onBeforeJump?: (messageId: string) => void;
 }
 
 /**
@@ -25,7 +27,7 @@ interface ConversationQuickJumpProps {
  * 四个按钮：回到顶部、上一条消息、下一条消息、回到底部；
  * 常驻显示在右侧，滚动时同步当前消息序号。
  */
-export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
+export function ConversationQuickJump({ items, onBeforeJump }: ConversationQuickJumpProps) {
   const { t } = useTranslation();
   const scrollContext = React.useContext(ConversationScrollContext);
   const scrollRef = scrollContext?.ref;
@@ -68,10 +70,16 @@ export function ConversationQuickJump({ items }: ConversationQuickJumpProps) {
     (index: number) => {
       const target = items[Math.min(Math.max(index, 0), items.length - 1)];
       if (!target) return;
-      const anchor = document.getElementById(getConversationMessageAnchorId(target.id));
-      anchor?.scrollIntoView({ behavior: "smooth", block: "start" });
+      // 目标可能在渲染窗口之外：先让调用方展开窗口，等两帧 DOM 更新后再滚动
+      onBeforeJump?.(target.id);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const anchor = document.getElementById(getConversationMessageAnchorId(target.id));
+          anchor?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
     },
-    [items],
+    [items, onBeforeJump],
   );
 
   if (!canQuickJump) return null;
