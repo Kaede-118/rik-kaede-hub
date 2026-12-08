@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ master, mingli, huadeng ]
+    branches: [ master, mingli, rkh ]
   workflow_dispatch:
     inputs:
       variant:
