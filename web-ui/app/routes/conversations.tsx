@@ -318,7 +318,9 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
   const [detail, setDetail] = React.useState<ConversationDto | null>(null);
   // node_update 生成时非常密集（近似每 token 一条），逐条 setDetail 会让整棵消息树
   // 每个 token 重新渲染，Markdown 再解析一遍，看起来就「每秒挤出十个字」。
-  // 这里先攒起来，80ms 合并应用一次。
+  // 这里先攒起来合并应用；窗口取 120ms —— 实测流式期间主线程几乎排满（marked 每帧
+  // 重解析整篇文档），把频率降三分之一能明显减负，肉眼仍看不出卡顿。
+  const FLUSH_INTERVAL_MS = 120;
   const pendingUpdatesRef = React.useRef<Array<Parameters<typeof applyNodeUpdate>[1]>>([]);
   const flushTimerRef = React.useRef<number | null>(null);
   const flushNodeUpdates = React.useCallback(() => {
@@ -344,7 +346,7 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     (update: Parameters<typeof applyNodeUpdate>[1]) => {
       pendingUpdatesRef.current.push(update);
       if (flushTimerRef.current !== null) return;
-      flushTimerRef.current = window.setTimeout(flushNodeUpdates, 80);
+      flushTimerRef.current = window.setTimeout(flushNodeUpdates, FLUSH_INTERVAL_MS);
     },
     [flushNodeUpdates],
   );

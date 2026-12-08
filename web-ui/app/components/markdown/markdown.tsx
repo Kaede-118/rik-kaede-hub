@@ -26,8 +26,21 @@ const INLINE_LATEX_REGEX = /\\\((.+?)\\\)/g;
 const BLOCK_LATEX_REGEX = /\\\[(.+?)\\\]/gs;
 const CODE_BLOCK_REGEX = /```[\s\S]*?```|`[^`\n]*`/g;
 
+// 相同内容只预处理一次：流式时内容每帧都变命中不了，但历史消息被重渲染时能省下整段解析
+const preProcessCache = new Map<string, string>();
+const PREPROCESS_CACHE_LIMIT = 120;
+
 // Preprocess markdown content
 function preProcess(content: string): string {
+  const cached = preProcessCache.get(content);
+  if (cached !== undefined) return cached;
+  const processed = preProcessUncached(content);
+  if (preProcessCache.size >= PREPROCESS_CACHE_LIMIT) preProcessCache.clear();
+  preProcessCache.set(content, processed);
+  return processed;
+}
+
+function preProcessUncached(content: string): string {
   // Streamdown 的 Mermaid 组件在流式重渲染时会触发 React #310（hook 数量不一致），
   // 整个页面掉进错误边界。这里把 mermaid 围栏降级成普通代码块，图暂不渲染；
   // 需要看图时仍可走工作台的代码预览。
@@ -40,9 +53,23 @@ function preProcess(content: string): string {
     codeBlocks.push({ start: match.index, end: match.index + match[0].length });
   }
 
-  // Check if position is inside a code block
+  // 代码块区间按出现顺序排列，用二分判断命中位置：
+  // 原来的 some() 对每个 LaTeX 匹配都要线性扫一遍，长文档 + 流式重渲染时是 O(n*m)
   const isInCodeBlock = (position: number): boolean => {
-    return codeBlocks.some((range) => position >= range.start && position < range.end);
+    let low = 0;
+    let high = codeBlocks.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >> 1;
+      const range = codeBlocks[mid];
+      if (position < range.start) {
+        high = mid - 1;
+      } else if (position >= range.end) {
+        low = mid + 1;
+      } else {
+        return true;
+      }
+    }
+    return false;
   };
 
   // Replace inline formulas \( ... \) to $ ... $, skip code blocks
