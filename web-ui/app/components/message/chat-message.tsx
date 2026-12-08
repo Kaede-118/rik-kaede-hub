@@ -599,6 +599,23 @@ const ChatMessageNerdLineRow = React.memo(({
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
   const costSetting = useSettingsStore((state) => state.settings?.costSetting);
 
+  // 渲染延迟：消息从「生成中」翻成「已完成」的那一刻开始计时，
+  // 等浏览器真的把这一帧画出来（两次 rAF）再减去后端 finishedAt，
+  // 得到「模型写完 → 用户看到」的差距，用于判断卡顿到底出在哪一层
+  const [renderLatencyMs, setRenderLatencyMs] = React.useState<number | null>(null);
+  const wasGeneratingRef = React.useRef(generating);
+  React.useEffect(() => {
+    const wasGenerating = wasGeneratingRef.current;
+    wasGeneratingRef.current = generating;
+    if (!wasGenerating || generating || !message.finishedAt) return;
+
+    const finishedAtMs = new Date(message.finishedAt).getTime();
+    if (Number.isNaN(finishedAtMs)) return;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => setRenderLatencyMs(Date.now() - finishedAtMs));
+    });
+  }, [generating, message.finishedAt]);
+
   if (!displaySetting?.showTokenUsage) return null;
   if (generating) {
     const parts = message.parts;
@@ -718,6 +735,15 @@ const ChatMessageNerdLineRow = React.memo(({
     });
   }
 
+  // 渲染延迟：模型写完到这一帧画出来的差距，用来判断卡顿出在后端还是前端
+  if (renderLatencyMs !== null) {
+    chips.push({
+      key: "render",
+      icon: <Timer className="size-3" />,
+      label: "渲染 +" + (renderLatencyMs / 1000).toFixed(1) + "s",
+    });
+  }
+
   const contextWindow =
     contextLength && contextLength > 0
       ? t("chat_message.context_window", {
@@ -732,7 +758,7 @@ const ChatMessageNerdLineRow = React.memo(({
   const lineKeys: string[][] = [
     ["context", "steps", "prompt", "completion"],
     ["cache", "cost"],
-    ["ttft", "speed", "duration", "total_duration"],
+    ["ttft", "speed", "duration", "total_duration", "render"],
   ];
   // 整行为空的组直接跳过，避免缓存或成本缺失时多出一行空白
   const lines = lineKeys

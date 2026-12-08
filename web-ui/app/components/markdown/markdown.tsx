@@ -1,6 +1,8 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { Streamdown } from "streamdown";
+
+import { StreamingPlainText } from "./streaming-text";
 import { cjk } from "@streamdown/cjk";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -316,14 +318,15 @@ export default function Markdown(props: MarkdownProps) {
     const lastIndex = blocks.length - 1;
     return (
       <>
-        {blocks.map((block, index) => (
-          <MarkdownBlockView
-            key={index}
-            {...props}
-            block={block}
-            isAnimating={index === lastIndex}
-          />
-        ))}
+        {blocks.map((block, index) =>
+          // 正在增长的最后一块走纯文本：它每帧都在变，反复做 Markdown 解析
+          // 是长回复卡顿的主因；前面已完成的块解析一次后由 memo 复用
+          index === lastIndex && props.isAnimating ? (
+            <StreamingPlainText key={index} text={block} />
+          ) : (
+            <MarkdownBlockView key={index} {...props} block={block} isAnimating={false} />
+          ),
+        )}
       </>
     );
   }
