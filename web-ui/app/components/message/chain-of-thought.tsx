@@ -228,7 +228,16 @@ function ChainOfThoughtStepContent({
             style={{ gridTemplateRows: contentVisible ? "1fr" : "0fr" }}
           >
             <div className="overflow-hidden">
-              <div className="px-1 pb-2 pt-1">{children}</div>
+              {
+                /*
+                 * 折叠时**不挂载**内容。
+                 *
+                 * 原来只把行高压成 0fr，子元素照样存在，而思考文本每个 chunk 都在变，
+                 * 于是折叠状态下也在不停重新解析 Markdown —— 表现为「没展开也掉帧」。
+                 * 卸载后展开动画会少一截（内容直接出现），换掉持续卡顿是值得的。
+                 */
+                contentVisible && <div className="px-1 pb-2 pt-1">{children}</div>
+              }
             </div>
           </div>
         )}

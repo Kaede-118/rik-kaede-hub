@@ -418,6 +418,11 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
       `conversations/${activeId}/stream`,
       {
         onMessage: ({ event, data }) => {
+          // 性能埋点：记录 SSE 事件到达的时刻，markdown.tsx 渲染完成后对比，
+          // 用来量「数据到了 → 画面出来」这段延迟。探测完可整体删掉。
+          if (typeof performance !== "undefined" && (event === "node_update" || event === "snapshot")) {
+            performance.mark("rkhu-sse-received");
+          }
           if (!mounted) return;
 
           if (event === "error" && data.type === "error") {

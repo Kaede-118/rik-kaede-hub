@@ -133,6 +133,19 @@ function MarkdownContent({
   // 由 ChatMessage 提供上下文；没有上下文时退回浏览器默认行为
   const workspaceFileContext = React.useContext(WorkspaceFileContext);
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
+  // 性能埋点：记录「拿到内容 → 预处理完成」的耗时，配合 conversations.tsx 的
+  // SSE 接收时间戳，能算出「数据到达 → 实际渲染」这一段的延迟。
+  // 用 performance.mark（零业务开销），探测完可整体删掉。
+  React.useEffect(() => {
+    if (typeof performance === "undefined") return;
+    performance.mark("rkhu-markdown-rendered");
+    try {
+      performance.measure("rkhu-render-lag", "rkhu-sse-received", "rkhu-markdown-rendered");
+    } catch {
+      // 没有起点 mark 时忽略
+    }
+  }, [content]);
+
   const processedContent = React.useMemo(() => preProcess(content), [content]);
   const handlePreviewCode = React.useCallback(
     (language: string, code: string) => {
