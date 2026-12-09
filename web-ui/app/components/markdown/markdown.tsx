@@ -104,6 +104,8 @@ type MarkdownProps = {
   onClickCitation?: (id: string) => void;
   allowCodePreview?: boolean;
   isAnimating?: boolean;
+  /** 在这块内容的末尾追加闪烁光标（流式时挂在最后一个已渲染块上） */
+  trailingCursor?: boolean;
 };
 
 function getNodeText(node: React.ReactNode): string {
@@ -123,6 +125,7 @@ function MarkdownContent({
   onClickCitation,
   allowCodePreview = true,
   isAnimating = false,
+  trailingCursor = false,
 }: MarkdownProps) {
   const { t } = useTranslation("markdown");
   const workbench = useOptionalWorkbench();
@@ -153,13 +156,14 @@ function MarkdownContent({
   );
 
   return (
-    <div className={cn("markdown", className)}>
+    <div className={cn("markdown", className)} data-trailing-cursor={trailingCursor ? "true" : undefined}>
       <Streamdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { trust: true, strict: false }], rehypeRaw]}
         plugins={{ cjk: cjk }}
-        animated={{ animation: "fadeIn", sep: 'word', duration: 150 }}
-        isAnimating={isAnimating}
+        // 不再传 animated / isAnimating：streamdown 的打字机动画是 React #310
+        // （hook 数量不一致）的主要嫌疑源，而我们已经用「尾块纯文本」实现了逐段呈现，
+        // 不需要它再叠一层词级动画。
         controls={{code: false, mermaid: false}}
         components={{
           pre: ({ children }) => <>{children}</>,
@@ -303,12 +307,49 @@ function splitMarkdownBlocks(content: string): string[] {
 }
 
 /** 单块渲染器：只比较块内容，其它 props 的引用变化不触发重渲染 */
+/**
+ * 单块渲染的兜底边界。
+ *
+ * streamdown 内部（尤其 mermaid 分支）存在 hook 数量不一致的隐患（React #310），
+ * 一旦抛出就会顺着 React Router 的错误边界把整页变成白屏。
+ * 这里只兜住这一个块：出错时退回纯文本，其余消息继续正常显示。
+ */
+class BlockErrorBoundary extends React.Component<
+  { children: React.ReactNode; fallback: string },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    // 只记录，不往上抛：白屏比「这一块降级」糟糕得多
+    console.warn("[markdown] block render failed, fallback to plain text", error);
+  }
+
+  render() {
+    if (this.state.failed) {
+      return <pre className="whitespace-pre-wrap break-words">{this.props.fallback}</pre>;
+    }
+    return this.props.children;
+  }
+}
+
 const MarkdownBlockView = React.memo(
   function MarkdownBlockView(props: MarkdownProps & { block: string }) {
     const { block, ...rest } = props;
-    return <MarkdownContent {...rest} content={block} />;
+    return (
+      <BlockErrorBoundary fallback={block}>
+        <MarkdownContent {...rest} content={block} />
+      </BlockErrorBoundary>
+    );
   },
-  (prev, next) => prev.block === next.block && prev.isAnimating === next.isAnimating,
+  (prev, next) =>
+    prev.block === next.block &&
+    prev.isAnimating === next.isAnimating &&
+    prev.trailingCursor === next.trailingCursor,
 );
 
 /**
@@ -328,7 +369,7 @@ function BlocksRenderer({
   blocks: string[];
   lastIndex: number;
   isAnimating: boolean;
-  renderBlock: (block: string, index: number) => React.ReactNode;
+  renderBlock: (block: string, index: number, trailingCursor: boolean) => React.ReactNode;
   renderTail: (block: string, index: number) => React.ReactNode;
 }) {
   const [settled, setSettled] = React.useState(false);
@@ -338,11 +379,16 @@ function BlocksRenderer({
       setSettled(false);
       return;
     }
+    // 结束后的尾块转 Markdown。
+    //
+    // 以前给 1200ms 空闲超时，主线程一忙就会拖到超时上限，实测用户能看到
+    // 「生成完了但画面停一秒才排版」。这里压到 250ms：宁可多花那 0.6s 的解析，
+    // 也不要让收尾看起来卡住。
     const schedule = (callback: () => void) => {
       if (typeof window.requestIdleCallback === "function") {
-        return window.requestIdleCallback(callback, { timeout: 1200 });
+        return window.requestIdleCallback(callback, { timeout: 250 });
       }
-      return window.setTimeout(callback, 300);
+      return window.setTimeout(callback, 120);
     };
     const cancel = (id: number) => {
       if (typeof window.cancelIdleCallback === "function") {
@@ -355,20 +401,23 @@ function BlocksRenderer({
     return () => cancel(id);
   }, [isAnimating]);
 
-  // 尾块用纯文本是为了避免每次 chunk 都重解析 Markdown；
-  // 但块一大，就会露出大片没有排版的纯文本（表格、引用都变成素字），
-  // 所以超过这个字数就老老实实走 Markdown —— 宁可多花点解析，也不要视觉断层。
-  const TAIL_PLAIN_TEXT_MAX = 240;
-  const tailAsPlainText =
-    (isAnimating || !settled) && (blocks[lastIndex]?.length ?? 0) <= TAIL_PLAIN_TEXT_MAX;
+  // 尾块（还没写完的那一段）**不渲染**。
+  //
+  // 之前的两种做法都有各自的毛病：
+  //   纯文本 → 表格/引用变成素字，大片文字没有排版；
+  //   直接走 Markdown → 每来一个 chunk 就把整块重新解析一遍，长段落直接卡住。
+  // 现在只在块**写完**（遇到下一个空行）时才渲染它：既有完整排版，也不重解析。
+  // 代价是观感变成「一段一段出现」而不是逐字，用一个小圆点提示还在写。
+  const streamingTail = isAnimating || !settled;
 
   return (
     <>
-      {blocks.map((block, index) =>
-        index === lastIndex && tailAsPlainText
-          ? renderTail(block, index)
-          : renderBlock(block, index),
-      )}
+      {blocks.map((block, index) => {
+        // 尾块（正在写的那段）不渲染，只把闪烁光标挂到「最后一个已渲染块」的末尾，
+        // 这样光标始终跟在已显示文字的最后一行后面，而不是单独占一行。
+        if (index === lastIndex && streamingTail) return null;
+        return renderBlock(block, index, streamingTail && index === lastIndex - 1);
+      })}
     </>
   );
 }
@@ -386,8 +435,14 @@ export default function Markdown(props: MarkdownProps) {
         blocks={blocks}
         lastIndex={lastIndex}
         isAnimating={Boolean(props.isAnimating)}
-        renderBlock={(block, index) => (
-          <MarkdownBlockView key={index} {...props} block={block} isAnimating={false} />
+        renderBlock={(block, index, trailingCursor) => (
+          <MarkdownBlockView
+            key={index}
+            {...props}
+            block={block}
+            isAnimating={false}
+            trailingCursor={trailingCursor}
+          />
         )}
         renderTail={(block, index) => <StreamingPlainText key={index} text={block} />}
       />

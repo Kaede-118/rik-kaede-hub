@@ -68,7 +68,14 @@ class ChatTurnContext(
     val tools: List<Tool>,
 )
 
-/** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
+/**
+ * 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里。
+ *
+ * ⚠️ 当前**全项目零引用，是死代码**。真正生效的请求构造在
+ * [GenerationLoop]（记忆/日期/Recent Chats 走 `UserContextAnchorCache` 的尾部锚点，
+ * 不进 system 前缀区）。这里保留只为将来可能的重构，**不要**照着它去改记忆注入
+ * 的位置——它会把记忆拼到 system 头部，那样每次记忆变动都会打断前缀缓存。
+ */
 class ChatRequestFactory(
     private val context: Context,
     private val providerManager: ProviderManager,

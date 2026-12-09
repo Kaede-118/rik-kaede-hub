@@ -190,6 +190,36 @@ internal fun buildMemoryPrompt(files: List<MemoryFile>, compact: Boolean = false
     }
 }
 
+/**
+ * 记忆增量补丁块。
+ *
+ * 同一个窗口内记忆被改动时，**不能**再追加整份 <memory_system>（那是 ~23KB）：
+ * 每改一次就把整段前缀重算一遍，而且冻结的旧块会越积越多。
+ * 这里只输出「变了的文件」正文，一个文件一块，作为独立锚点追加在尾部。
+ *
+ * @param files 内容相对上次注入发生变化（或被删除）的文件
+ * @return 补丁文本；没有任何变化时返回 null
+ */
+internal fun buildMemoryPatch(changed: List<MemoryFile>, removedPaths: List<String> = emptyList()): String? {
+    if (changed.isEmpty() && removedPaths.isEmpty()) return null
+    return buildString {
+        appendLine("<memory_patch>")
+        appendLine("These memory files changed after the earlier <memory_system>. Use the versions below; they supersede the earlier text.")
+        for (file in changed) {
+            appendLine()
+            appendLine("<file path=\"" + file.path + "\" version=\"" + file.version + "\">")
+            appendLine(file.content.trimEnd())
+            appendLine("</file>")
+        }
+        for (path in removedPaths) {
+            appendLine()
+            appendLine("<file path=\"" + path + "\" removed=\"true\"/>")
+        }
+        appendLine()
+        append("</memory_patch>")
+    }
+}
+
 // RAG 模式下常驻的极简说明：同一批规则压到最短，写操作细节按需 memory_read 现学
 private val MEMORY_SYSTEM_RULES_COMPACT = """
     Each line of memory_listing is one file: path and a one-line description. Contents come from memory_read.

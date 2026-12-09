@@ -54,6 +54,28 @@ if (sseSentCount % 25L == 0L) Log.d("ConversationSSE", "sse events sent: $sseSen
 2. **`combine` 也是状态合并器**：多源在同一调度周期内只组合一次，别拿它转发事件。
 3. **只订阅会话事件流不够**：`isGenerating` 不在 Conversation 里，生成结束那一帧必须靠 meta 变化补发，否则前端一直转圈。
 
+## 已知未修：思考块折叠后仍在渲染（掉帧来源）
+
+**现象**：WebUI 里思考块即使处于折叠状态，生成期间也会掉帧。
+
+**原因**：`web-ui/app/components/message/chain-of-thought.tsx:228`
+
+```tsx
+style={{ gridTemplateRows: contentVisible ? "1fr" : "0fr" }}
+```
+
+折叠是靠 CSS Grid 把行高压到 `0fr` 实现的，**子元素没有卸载**。
+于是 `reasoning-step-part.tsx` 里的 `<Markdown content={reasoning.reasoning} />`
+在折叠状态下仍然存在，每个 chunk 都会重新解析整段思考文本。
+
+**修法方向**（未实施，改造前先确认展开动画不掉档）：
+
+- 折叠时直接不渲染 children（条件渲染），展开时再挂载；
+- 或保留挂载但加 `content-visibility: hidden` / `visibility: hidden`，让浏览器跳过内部布局与绘制；
+- 或对折叠态只保留「最近 N 行」的渲染，其余不进入 Markdown 解析。
+
+注意：思考文本通常比正文长且更新更密，这一项的收益可能比正文的优化还大。
+
 ## 当时的结论与修法
 
 - 根因：SSE 订阅的是 `StateFlow<Conversation>`（只保留最新值），发送稍慢就合并中间更新。

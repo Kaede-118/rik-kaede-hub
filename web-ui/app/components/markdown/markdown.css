@@ -241,10 +241,45 @@
   white-space: pre-wrap;
 }
 
-/* 最后一行还没写完：压暗 + 轻微模糊，换行后自动恢复清晰 */
+/* 最后一行还没写完：只保留 pre-wrap。
+   原先压暗 + 模糊（opacity 0.55 / blur 0.35px）观感发虚，已去掉 */
 .streaming-text__tail {
   white-space: pre-wrap;
-  opacity: 0.55;
-  filter: blur(0.35px);
-  transition: opacity 140ms ease-out, filter 140ms ease-out;
+}
+
+/* 流式光标：像终端那样的方波闪烁（不是渐变淡入淡出） */
+@keyframes streaming-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.streaming-cursor {
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 1px;
+  vertical-align: text-bottom;
+  background-color: currentColor;
+  animation: streaming-cursor-blink 1s steps(1, end) infinite;
+}
+
+/*
+ * 把光标贴在「最后一个已渲染块」的末尾，而不是单独占一行。
+ * 用 ::after 挂在最后一个子元素内部，这样它会跟在最后一行文字后面。
+ */
+.markdown[data-trailing-cursor="true"] > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.5em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background-color: currentColor;
+  animation: streaming-cursor-blink 1s steps(1, end) infinite;
 }

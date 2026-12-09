@@ -66,6 +66,7 @@ import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.ai.prompts.buildMemoryPatch
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.assembleContext
@@ -943,12 +944,22 @@ class GenerationLoop(
                     block.afterMessageId == null || namedChat.any { it.id == block.afterMessageId }
                 }
                 if (!anchorsValid) {
-                    anchor.blocks.clear()
-                    anchor.injectedMemories.clear()
+                    // 只丢弃「锚点消息已经不在窗口里」的块，其余块保持原位：
+                    // 一次截断/分支切换就整份清空的话，后面每一轮都要重算前缀，
+                    // 代价远大于留下几个仍然有效的块。
+                    anchor.blocks.removeAll { block ->
+                        block.afterMessageId != null && namedChat.none { it.id == block.afterMessageId }
+                    }
+                    // 一块都没留下时，版本记录也一并失效，下次回到「全量注入」
+                    if (anchor.blocks.isEmpty()) {
+                        anchor.injectedMemories.clear()
+                        anchor.injectedMemoryVersions.clear()
+                    }
                 }
                 // 记忆不再注册（关记忆/酒馆关工具）时清掉旧记忆块，避免继续注入
                 if (memoryPrompt == null) {
                     anchor.blocks.removeAll { it.tag == ANCHOR_TAG_MEMORY }
+                    anchor.injectedMemoryVersions.clear()
                 }
                 // 去重只看 userContext 块：最后一块可能是记忆块，不能拿它判断是否追加
                 if (userContext.isNotBlank() &&
@@ -967,13 +978,44 @@ class GenerationLoop(
                 }
                 // 记忆块独立追加与上限：记忆被后台整理改写的频率远高于 userContext，
                 // 单独限 2 块，避免冻结的过时记忆块在上下文里越积越多
-                if (memoryPrompt != null &&
-                    anchor.blocks.lastOrNull { it.tag == ANCHOR_TAG_MEMORY }?.text != memoryPrompt
-                ) {
-                    anchor.blocks += UserContextAnchorCache.Block(memoryPrompt, namedChat.lastOrNull()?.id, ANCHOR_TAG_MEMORY)
-                    val memoryBlocks = anchor.blocks.filter { it.tag == ANCHOR_TAG_MEMORY }
-                    if (memoryBlocks.size > MAX_MEMORY_ANCHOR_BLOCKS) {
-                        anchor.blocks.remove(memoryBlocks.first())
+                if (memoryPrompt != null) {
+                    val hasMemoryBlock = anchor.blocks.any { it.tag == ANCHOR_TAG_MEMORY }
+                    if (!hasMemoryBlock) {
+                        // 本窗首次注入：整份 <memory_system>，并记下各文件版本供后续算增量。
+                        // 同样放请求最末尾（afterMessageId = null）：钉在历史中段会把后面的
+                        // 全部排除在前缀缓存之外。
+                        anchor.blocks += UserContextAnchorCache.Block(
+                            memoryPrompt, null, ANCHOR_TAG_MEMORY
+                        )
+                        anchor.injectedMemoryVersions.clear()
+                        memories.filter { it.pinned }.forEach {
+                            anchor.injectedMemoryVersions[it.path] = it.version
+                        }
+                    } else {
+                        // 后续变化只追加「变了的文件」正文（一个文件一块），不再整份重发。
+                        // 整份重发约 23KB，等于把整段前缀重算一次。
+                        val currentVersions = memories.filter { it.pinned }.associate { it.path to it.version }
+                        val changed = memories.filter { file ->
+                            file.pinned && anchor.injectedMemoryVersions[file.path] != file.version
+                        }
+                        val removed = anchor.injectedMemoryVersions.keys.filter { it !in currentVersions }
+                        if (changed.isNotEmpty() || removed.isNotEmpty()) {
+                            val memoryBlockCount = anchor.blocks.count { it.tag == ANCHOR_TAG_MEMORY }
+                            // 到上限就停止追加（不删旧块：删历史中间等于剪断前缀）
+                            if (memoryBlockCount < MAX_MEMORY_ANCHOR_BLOCKS) {
+                                buildMemoryPatch(changed, removed)?.let { patch ->
+                                    // afterMessageId = null = 追加到请求最末尾。
+                                    // 钉在历史中段的话，从那块之后的所有消息都不在前缀里，
+                                    // 实测 pin 一个 314 字节的文件会让 14,336 token 重算；
+                                    // 放末尾则历史部分始终命中缓存，只有补丁本身的几百字节要算。
+                                    anchor.blocks += UserContextAnchorCache.Block(
+                                        patch, null, ANCHOR_TAG_MEMORY
+                                    )
+                                    changed.forEach { anchor.injectedMemoryVersions[it.path] = it.version }
+                                    removed.forEach { anchor.injectedMemoryVersions.remove(it) }
+                                }
+                            }
+                        }
                     }
                 }
                 // RAG 召回块：只追加到尾部（锚在最后一条消息），旧块原位冻结且永不删除。
@@ -1638,6 +1680,13 @@ private object UserContextAnchorCache {
         val blocks: MutableList<Block> = mutableListOf(),
         // 已注入过的记忆键（路径@版本）：同一段记忆只注入一次，避免历史里出现重复副本
         val injectedMemories: MutableSet<String> = mutableSetOf(),
+        /**
+         * 上一次注入时每个记忆文件的版本（path -> 内容 hash）。
+         *
+         * 用来算增量：记忆被改动后只追加「变了的文件」正文，而不是整份 <memory_system>。
+         * 整份重追加会让整段前缀重算（实测 cached 从 97.6% 掉到 26.8%）。
+         */
+        val injectedMemoryVersions: MutableMap<String, String> = mutableMapOf(),
     )
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Anchor>()
@@ -1648,7 +1697,10 @@ private object UserContextAnchorCache {
 
 // 记忆锚点块标记与独立上限
 private const val ANCHOR_TAG_MEMORY = "memory"
-private const val MAX_MEMORY_ANCHOR_BLOCKS = 2
+// 记忆锚点块上限。到顶后**停止追加**而不是删旧块：
+// 删历史中间的块等于在删除点剪断前缀，后面全部重算，比多几块更亏。
+// 换窗后自然收敛到最新版。
+private const val MAX_MEMORY_ANCHOR_BLOCKS = 8
 private const val ANCHOR_TAG_MEMORY_RAG = "memory_rag"
 // 召回块的字符总预算：到顶就不再注入，已有块一律不动（删块 = 前缀分叉，缓存失效）
 private const val MAX_RAG_ANCHOR_CHARS = 8000
