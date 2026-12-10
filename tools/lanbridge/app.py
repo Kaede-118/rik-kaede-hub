@@ -90,9 +90,6 @@ class App:
         bottom.pack(fill="x")
         ttk.Button(bottom, text="发送文件", command=self.send_file).pack(side="left")
         ttk.Button(bottom, text="接收目录…", command=self.pick_download_dir).pack(side="left", padx=6)
-        self.watch_btn = ttk.Button(bottom, text="监听放置目录：关", command=self.toggle_watch)
-        self.watch_btn.pack(side="left", padx=6)
-        ttk.Button(bottom, text="放置目录…", command=self.pick_watch_dir).pack(side="left")
         self.dirs_var = tk.StringVar()
         ttk.Label(root, textvariable=self.dirs_var, padding=(12, 0), foreground="#666").pack(fill="x")
         self._refresh_dirs_label()
@@ -281,7 +278,7 @@ class App:
         threading.Thread(target=core.watch_folder, args=(Path(self.watch_dir),), daemon=True).start()
 
     def _refresh_dirs_label(self) -> None:
-        self.dirs_var.set("接收：" + core.downloads_display() + "    放置：" + (self.watch_dir or "未设置"))
+        self.dirs_var.set("接收目录：" + core.downloads_display())
 
     def pick_download_dir(self) -> None:
         """选接收目录，记进 state.json，之后所有落盘都走它。"""
@@ -293,16 +290,6 @@ class App:
         core.save_state(state)
         self._refresh_dirs_label()
         self.notify("中转站", "接收目录已改为 " + chosen)
-
-    def pick_watch_dir(self) -> None:
-        """选放置目录：丢进这里的文件自动发给手机。"""
-        chosen = filedialog.askdirectory(title="选择放置目录", initialdir=self.watch_dir or None)
-        if not chosen:
-            return
-        self.watch_dir = chosen
-        self.watching = False
-        self.watch_btn.configure(text="监听放置目录：关")
-        self._refresh_dirs_label()
 
     def open_downloads(self) -> None:
         core.downloads_dir().mkdir(parents=True, exist_ok=True)

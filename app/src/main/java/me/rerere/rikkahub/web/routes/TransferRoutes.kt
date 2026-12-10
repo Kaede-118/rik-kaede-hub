@@ -89,10 +89,10 @@ fun Route.transferRoutes(context: Context) {
 
             call.respond(
                 HttpStatusCode.Created,
-                mapOf(
-                    "name" to saved.name,
-                    "path" to saved.absolutePath,
-                    "size" to saved.length(),
+                TransferUploadResponseDto(
+                    name = saved.name,
+                    path = saved.absolutePath,
+                    size = saved.length(),
                 ),
             )
         }
@@ -113,21 +113,22 @@ fun Route.transferRoutes(context: Context) {
                 progress = 1f,
             )
             TransferStore.add(context, record)
-            call.respond(HttpStatusCode.Created, mapOf("id" to record.id))
+            call.respond(HttpStatusCode.Created, TransferTextResponseDto(id = record.id))
         }
 
         get("/list") {
             val subDir = call.request.queryParameters["dir"]
+            // 不信 mapOf：kotlinx 序列化不接受异构 Map（String 与 Long 混在一起会 500）
             val files = withContext(Dispatchers.IO) {
                 TransferStorage.list(subDir).map {
-                    mapOf(
-                        "name" to it.name,
-                        "size" to it.length(),
-                        "modifiedAt" to it.lastModified(),
+                    TransferFileDto(
+                        name = it.name,
+                        size = it.length(),
+                        modifiedAt = it.lastModified(),
                     )
                 }
             }
-            call.respond(mapOf("items" to files))
+            call.respond(TransferListResponseDto(items = files))
         }
 
         get("/download") {
@@ -145,7 +146,7 @@ fun Route.transferRoutes(context: Context) {
             val subDir = call.request.queryParameters["dir"]
             val deleted = withContext(Dispatchers.IO) { TransferStorage.delete(name, subDir) }
             if (!deleted) throw NotFoundException("File not found")
-            call.respond(mapOf("deleted" to name))
+            call.respond(TransferDeleteResponseDto(deleted = name))
         }
 
         get("/records") {
@@ -155,10 +156,28 @@ fun Route.transferRoutes(context: Context) {
 
         delete("/records") {
             TransferStore.clear(context)
-            call.respond(mapOf("status" to "cleared"))
+            call.respond(TransferClearResponseDto(status = "cleared"))
         }
     }
 }
+
+@Serializable
+data class TransferFileDto(val name: String, val size: Long, val modifiedAt: Long)
+
+@Serializable
+data class TransferListResponseDto(val items: List<TransferFileDto>)
+
+@Serializable
+data class TransferUploadResponseDto(val name: String, val path: String, val size: Long)
+
+@Serializable
+data class TransferTextResponseDto(val id: String)
+
+@Serializable
+data class TransferDeleteResponseDto(val deleted: String)
+
+@Serializable
+data class TransferClearResponseDto(val status: String)
 
 /** 纯文本上传的请求体 */
 @Serializable
