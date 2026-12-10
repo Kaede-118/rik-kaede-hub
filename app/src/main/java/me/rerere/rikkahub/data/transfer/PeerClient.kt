@@ -165,7 +165,7 @@ object PeerClient {
         try {
             val body = buildString {
                 append("{\"text\":")
-                append(""" + escapeJson(text) + """)
+                append("\"" + escapeJson(text) + "\"")
                 append(",\"from\":\"手机\"}")
             }.toByteArray()
             val target = URL(peer + "/api/transfer/text")

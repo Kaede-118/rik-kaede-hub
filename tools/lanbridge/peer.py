@@ -165,6 +165,54 @@ def unique_path(directory: Path, raw_name: str) -> Path:
         index += 1
 
 
+def is_chunked(handler) -> bool:
+    """手机端（Android HttpURLConnection）常常走 chunked，没有 Content-Length。"""
+    return "chunked" in (handler.headers.get("Transfer-Encoding") or "").lower()
+
+
+def read_body(handler) -> bytes:
+    """把请求体整段读出来，兼容 Content-Length 与 chunked 两种写法。"""
+    if not is_chunked(handler):
+        length = int(handler.headers.get("Content-Length") or 0)
+        return handler.rfile.read(length) if length else b""
+    parts: list[bytes] = []
+    while True:
+        line = handler.rfile.readline().strip()
+        if not line:
+            break
+        size = int(line.split(b";")[0], 16)
+        if size == 0:
+            handler.rfile.readline()  # 结尾的空行
+            break
+        parts.append(handler.rfile.read(size))
+        handler.rfile.read(2)  # 每个 chunk 后面的 CRLF
+    return b"".join(parts)
+
+
+def save_stream_chunked(handler) -> Path:
+    """chunked 上传：边读 chunk 边写文件，不整份进内存。"""
+    name = (parse_qs(urlparse(handler.path).query).get("name") or ["file"])[0]
+    target = unique_path(downloads_dir(), name)
+    with target.open("wb") as out:
+        while True:
+            line = handler.rfile.readline().strip()
+            if not line:
+                break
+            size = int(line.split(b";")[0], 16)
+            if size == 0:
+                handler.rfile.readline()
+                break
+            remaining = size
+            while remaining > 0:
+                chunk = handler.rfile.read(min(64 * 1024, remaining))
+                if not chunk:
+                    break
+                out.write(chunk)
+                remaining -= len(chunk)
+            handler.rfile.read(2)
+    return target
+
+
 def save_stream(reader, raw_name: str, length: int | None) -> Path:
     """把请求体边读边写，几十 MB 也不占内存。"""
     target = unique_path(downloads_dir(), raw_name)
@@ -278,8 +326,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # 手机报到：记下地址与 token，之后由它主动刷新
         if parsed.path == "/api/peer/hello":
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b"{}"
+            raw = read_body(self)
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
             except Exception:
@@ -299,8 +346,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/transfer/text":
-            length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length) if length else b"{}"
+            raw = read_body(self)
             try:
                 payload = json.loads(raw.decode("utf-8") or "{}")
             except Exception:

@@ -143,7 +143,20 @@ fun InboxPage(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("中转站") },
+                title = {
+                    // 标题下带一行「连的是谁」：不然点了发送没反应时完全看不出到底连上没有
+                    val peer = remember(showPeerDialog) {
+                        me.rerere.rikkahub.data.transfer.PeerDiscovery.cached(context) ?: "还没找到电脑"
+                    }
+                    Column {
+                        Text("中转站")
+                        Text(
+                            text = peer,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.titleLarge) }
                 },
@@ -199,12 +212,20 @@ fun InboxPage(onBack: () -> Unit) {
                 )
             }
         } else {
+            // 跟聊天窗一样：早的在上、最新的在最下面
             val grouped = remember(records) {
                 records.groupBy { dayLabel(it.createdAtMs) }
                     .entries
-                    .sortedByDescending { entry -> entry.value.maxOfOrNull { it.createdAtMs } ?: 0L }
+                    .sortedBy { entry -> entry.value.minOfOrNull { it.createdAtMs } ?: 0L }
+            }
+            // 消息按时间正序排，新的一条追加在底部：跟着滚到底，否则发完看不到变化
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val totalItems = grouped.size + records.size
+            LaunchedEffect(records.firstOrNull()?.id) {
+                if (totalItems > 0) listState.animateScrollToItem(totalItems - 1)
             }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -220,7 +241,10 @@ fun InboxPage(onBack: () -> Unit) {
                             )
                         }
                     }
-                    itemsIndexed(items, key = { _, record -> record.id }) { itemIndex, record ->
+                    itemsIndexed(
+                        items = items.sortedBy { it.createdAtMs },
+                        key = { _, record -> record.id },
+                    ) { itemIndex, record ->
                         TransferMessageRow(
                             record = record,
                             depth = items.lastIndex - itemIndex,
@@ -493,6 +517,9 @@ private fun TransferMessageRow(
             onUpdate = {},
             onImpersonate = onInject,
             enableSwipeQuote = false,
+            // 中转站是只读记录：不要操作条，长按只留「复制 + 删除」
+            showActionBar = false,
+            minimalActions = true,
         )
 
         // 传输状态角标：进度 / 失败 / 已送达，跟着消息一起、按发送方贴边

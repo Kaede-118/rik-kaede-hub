@@ -392,6 +392,11 @@ fun ChatMessageActionsSheet(
     onMultiSelect: (() -> Unit)? = null,
     /** 引用这条消息：把引用塞进输入框，下一条消息带上它 */
     onQuote: (() -> Unit)? = null,
+    /** 精简模式：只留「复制 + 删除」（中转站这类只读列表用） */
+    minimal: Boolean = false,
+    onCopy: (() -> Unit)? = null,
+    /** 精简模式下的「注入到会话」 */
+    onInject: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
     ModalBottomSheet(
@@ -399,6 +404,16 @@ fun ChatMessageActionsSheet(
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
     ) {
         val actions = buildList {
+            if (minimal) {
+                if (onCopy != null) {
+                    add(MessageSheetAction(HugeIcons.Copy01, stringResource(R.string.copy), onClick = onCopy))
+                }
+                if (onInject != null) {
+                    add(MessageSheetAction(HugeIcons.Message01, "注入到会话", onClick = onInject))
+                }
+                add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
+                return@buildList
+            }
             if (onMultiSelect != null) {
                 add(MessageSheetAction(HugeIcons.CheckmarkSquare02, stringResource(R.string.chat_message_multi_select), onClick = onMultiSelect))
             }

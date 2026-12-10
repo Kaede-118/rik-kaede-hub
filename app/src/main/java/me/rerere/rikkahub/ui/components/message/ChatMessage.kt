@@ -191,6 +191,10 @@ fun ChatMessage(
     renderCards: Boolean = true,
     /** 是否允许左滑引用（多选模式下关掉，让位给点选遮罩） */
     enableSwipeQuote: Boolean = true,
+    /** 是否显示气泡下方的操作条（复制/编辑/重生成/更多）；中转站这类只读列表传 false */
+    showActionBar: Boolean = true,
+    /** 长按菜单只留「复制 + 删除」；同样给只读列表用 */
+    minimalActions: Boolean = false,
 ) {
     val message = node.messages[node.selectIndex]
     val fullSettings = LocalSettings.current
@@ -569,6 +573,7 @@ fun ChatMessage(
                     (it.toolName == "background_task" || it.toolName == "lan_message")
             }
             val showActions = when {
+                !showActionBar -> false
                 isInjectedTaskResult -> false
                 loading -> hasTextContent
                 else -> !message.parts.isEmptyUIMessage()
@@ -629,6 +634,10 @@ fun ChatMessage(
     }
     if (showActionsSheet) {
         ChatMessageActionsSheet(
+            // 只读列表只要复制和删除；复制沿用调用方传进来的 onShare（中转站里它就是「复制」）
+            minimal = minimalActions,
+            onCopy = if (minimalActions) onShare else null,
+            onInject = if (minimalActions) onImpersonate else null,
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,
