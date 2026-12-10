@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,6 +59,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.model.toMessageNode
+import me.rerere.rikkahub.ui.components.message.ChatMessage
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Camera01
@@ -212,9 +218,10 @@ fun InboxPage(onBack: () -> Unit) {
                             )
                         }
                     }
-                    items(items, key = { it.id }) { record ->
-                        TransferBubble(
+                    itemsIndexed(items, key = { _, record -> record.id }) { itemIndex, record ->
+                        TransferMessageRow(
                             record = record,
+                            depth = items.lastIndex - itemIndex,
                             onCopy = { copyRecord(context, record) },
                             onInject = {
                                 scope.launch {
@@ -292,7 +299,7 @@ private fun PeerSettingsDialog(
                     value = token,
                     onValueChange = { token = it },
                     singleLine = true,
-                    placeholder = { Text("和电脑端 --token 一致，留空不校验") },
+                    placeholder = { Text("电脑端没设 token 就留空") },
                     label = { Text("token") },
                 )
             }
@@ -449,6 +456,119 @@ private fun TransferBubble(
         }
 
     }
+}
+
+/**
+ * 一条传输记录 = 一条消息，直接交给聊天页的 ChatMessage 渲染。
+ *
+ * 这样字号、行距、圆角、时间戳、左右对齐、连续消息分组全部与聊天窗一致，
+ * 中转站不再自己造一套气泡样式。
+ */
+@Composable
+private fun TransferMessageRow(
+    record: TransferRecord,
+    depth: Int,
+    onCopy: () -> Unit,
+    onInject: () -> Unit,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val message = remember(record) { record.toUiMessage() }
+    val node = remember(message) { message.toMessageNode() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ChatMessage(
+            node = node,
+            lastMessage = depth == 0,
+            messageDepth = depth,
+            onFork = {},
+            // 失败的那条点「重新生成」＝重传，语义正好对上
+            onRegenerate = { if (record.status == TransferStatus.FAILED) onRetry() },
+            onEdit = onOpen,
+            onShare = onCopy,
+            onDelete = onDelete,
+            onUpdate = {},
+            onImpersonate = onInject,
+            enableSwipeQuote = false,
+        )
+
+        // 传输状态角标：进度 / 失败 / 已送达，跟着消息一起、按发送方贴边
+        val fromPhone = record.direction == TransferDirection.SENT
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(
+                start = if (fromPhone) 0.dp else 50.dp,
+                end = if (fromPhone) 50.dp else 0.dp,
+            ),
+            horizontalArrangement = if (fromPhone) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when (record.status) {
+                TransferStatus.SENDING -> {
+                    LinearProgressIndicator(
+                        progress = { record.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.widthIn(max = 160.dp),
+                    )
+                    Text(
+                        text = (record.progress * 100).toInt().toString() + "%",
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
+                }
+
+                TransferStatus.FAILED -> Text(
+                    text = "失败：" + (record.error ?: "") + " · 长按可重传",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+
+                TransferStatus.SUCCESS -> Text(
+                    text = "已送达",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+        }
+    }
+}
+
+/** 传输记录 → UIMessage：文本走 Text，图片走 Image，其它文件走 Document（聊天页的文件卡） */
+private fun TransferRecord.toUiMessage(): UIMessage {
+    val role = if (direction == TransferDirection.SENT) MessageRole.USER else MessageRole.ASSISTANT
+    val parts: List<UIMessagePart> = when {
+        kind == TransferKind.TEXT -> listOf(UIMessagePart.Text(text.orEmpty()))
+        savedPath == null -> listOf(UIMessagePart.Text(describeRecord(this)))
+        looksLikeImage(fileName) -> listOf(UIMessagePart.Image(url = savedPath))
+        else -> listOf(
+            UIMessagePart.Document(
+                url = savedPath,
+                fileName = fileName,
+                mime = guessMime(fileName),
+            ),
+        )
+    }
+    val createdAt = java.time.Instant.ofEpochMilli(createdAtMs)
+        .atZone(java.time.ZoneId.systemDefault())
+        .toLocalDateTime()
+    return UIMessage(
+        role = role,
+        parts = parts,
+        createdAt = kotlinx.datetime.LocalDateTime(
+            createdAt.year, createdAt.monthValue, createdAt.dayOfMonth,
+            createdAt.hour, createdAt.minute, createdAt.second,
+        ),
+    )
+}
+
+/** 按扩展名猜 MIME，够 Document 卡片显示图标用 */
+private fun guessMime(name: String): String = when (name.substringAfterLast('.', "").lowercase(Locale.getDefault())) {
+    "pdf" -> "application/pdf"
+    "txt", "md", "log" -> "text/plain"
+    "json" -> "application/json"
+    "zip" -> "application/zip"
+    "mp4" -> "video/mp4"
+    "mp3", "m4a", "wav" -> "audio/mpeg"
+    else -> "application/octet-stream"
 }
 
 /** 底部输入栏：文字 + 拍照 / 图片 / 文件 */

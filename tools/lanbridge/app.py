@@ -54,9 +54,17 @@ class App:
         self.watch_dir = watch_dir
         self.watching = False
 
-        root.title("中转站 · 电脑端")
-        root.geometry("720x520")
-        root.minsize(600, 420)
+        root.title("中转站")
+        # 对话框形态：固定尺寸、居中、用 toolwindow 样式去掉最大/最小化
+        width, height = 560, 430
+        screen_w = root.winfo_screenwidth()
+        screen_h = root.winfo_screenheight()
+        root.geometry("%dx%d+%d+%d" % (width, height, (screen_w - width) // 2, (screen_h - height) // 3))
+        root.resizable(False, False)
+        try:
+            root.attributes("-toolwindow", True)
+        except tk.TclError:
+            pass
 
         # ---- 顶部状态
         top = ttk.Frame(root, padding=(12, 10))
