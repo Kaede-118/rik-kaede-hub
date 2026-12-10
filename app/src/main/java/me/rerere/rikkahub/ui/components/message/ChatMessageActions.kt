@@ -70,6 +70,7 @@ import me.rerere.hugeicons.stroke.Translate
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.WebDesign01
 import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.ui.context.LocalSettings
@@ -397,6 +398,9 @@ fun ChatMessageActionsSheet(
     onCopy: (() -> Unit)? = null,
     /** 精简模式下的「注入到会话」 */
     onInject: (() -> Unit)? = null,
+    /** 精简模式下的「打开」与「打开所在文件夹」 */
+    onOpen: (() -> Unit)? = null,
+    onOpenFolder: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
     ModalBottomSheet(
@@ -408,8 +412,14 @@ fun ChatMessageActionsSheet(
                 if (onCopy != null) {
                     add(MessageSheetAction(HugeIcons.Copy01, stringResource(R.string.copy), onClick = onCopy))
                 }
+                if (onOpen != null) {
+                    add(MessageSheetAction(HugeIcons.ArrowRight01, "打开", onClick = onOpen))
+                }
                 if (onInject != null) {
                     add(MessageSheetAction(HugeIcons.Message01, "注入到会话", onClick = onInject))
+                }
+                if (onOpenFolder != null) {
+                    add(MessageSheetAction(HugeIcons.Folder01, "打开文件夹", onClick = onOpenFolder))
                 }
                 add(MessageSheetAction(HugeIcons.Delete01, stringResource(R.string.delete), destructive = true, onClick = onDelete))
                 return@buildList

@@ -193,8 +193,11 @@ fun ChatMessage(
     enableSwipeQuote: Boolean = true,
     /** 是否显示气泡下方的操作条（复制/编辑/重生成/更多）；中转站这类只读列表传 false */
     showActionBar: Boolean = true,
-    /** 长按菜单只留「复制 + 删除」；同样给只读列表用 */
+    /** 长按菜单只留精简项；同样给只读列表用 */
     minimalActions: Boolean = false,
+    /** 精简菜单里的「打开文件 / 打开所在文件夹」 */
+    onOpenFile: (() -> Unit)? = null,
+    onOpenFolder: (() -> Unit)? = null,
 ) {
     val message = node.messages[node.selectIndex]
     val fullSettings = LocalSettings.current
@@ -638,6 +641,8 @@ fun ChatMessage(
             minimal = minimalActions,
             onCopy = if (minimalActions) onShare else null,
             onInject = if (minimalActions) onImpersonate else null,
+            onOpen = if (minimalActions) onOpenFile else null,
+            onOpenFolder = if (minimalActions) onOpenFolder else null,
             message = message,
             onEdit = onEdit,
             onDelete = onDelete,

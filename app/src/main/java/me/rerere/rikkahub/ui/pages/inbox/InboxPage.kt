@@ -10,6 +10,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,6 +108,9 @@ fun InboxPage(onBack: () -> Unit) {
 
     var draft by remember { mutableStateOf("") }
     var showPeerDialog by remember { mutableStateOf(false) }
+    // 待删除记录：二次确认，可选是否连文件一起删
+    var pendingDelete by remember { mutableStateOf<TransferRecord?>(null) }
+    var deleteFileToo by remember { mutableStateOf(false) }
 
     /** 把选中的 URI 落盘到 Download，再作为「手机发出」的记录发给电脑 */
     fun sendUris(uris: List<Uri>) {
@@ -191,6 +195,43 @@ fun InboxPage(onBack: () -> Unit) {
             )
         },
     ) { padding ->
+        pendingDelete?.let { target ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text("删除这条记录？") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(target.fileName, style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { deleteFileToo = !deleteFileToo },
+                        ) {
+                            androidx.compose.material3.Checkbox(
+                                checked = deleteFileToo,
+                                onCheckedChange = { deleteFileToo = it },
+                            )
+                            Text("同时删除文件")
+                        }
+                    }
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        TransferStore.remove(context, target.id)
+                        if (deleteFileToo) {
+                            val path = target.savedPath ?: target.sourcePath
+                            if (path != null) runCatching { File(path).delete() }
+                            deleteFileToo = false
+                        }
+                        pendingDelete = null
+                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { pendingDelete = null; deleteFileToo = false }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
         if (showPeerDialog) {
             PeerSettingsDialog(
                 context = context,
@@ -274,7 +315,8 @@ fun InboxPage(onBack: () -> Unit) {
                                 }
                             },
                             onOpen = { openRecord(context, record) },
-                            onDelete = { TransferStore.remove(context, record.id) },
+                            onDelete = { pendingDelete = record },
+                            onOpenFolder = { openRecordFolder(context, record) },
                             onRetry = {
                                 val path = record.sourcePath
                                 if (record.kind == TransferKind.TEXT) {
@@ -507,6 +549,7 @@ private fun TransferMessageRow(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     onRetry: () -> Unit,
+    onOpenFolder: () -> Unit,
 ) {
     val message = remember(record) { record.toUiMessage() }
     val node = remember(message) { message.toMessageNode() }
@@ -524,6 +567,8 @@ private fun TransferMessageRow(
             onDelete = onDelete,
             onUpdate = {},
             onImpersonate = onInject,
+            onOpenFile = onOpen,
+            onOpenFolder = onOpenFolder,
             enableSwipeQuote = false,
             // 中转站是只读记录：不要操作条，长按只留「复制 + 删除」
             showActionBar = false,
@@ -572,14 +617,16 @@ private fun TransferMessageRow(
 /** 传输记录 → UIMessage：文本走 Text，图片走 Image，其它文件走 Document（聊天页的文件卡） */
 private fun TransferRecord.toUiMessage(): UIMessage {
     val role = if (direction == TransferDirection.SENT) MessageRole.USER else MessageRole.ASSISTANT
+    // 发出去的文件只有 sourcePath（本地路径），收到的才有 savedPath；两者都要能预览
+    val localPath = savedPath ?: sourcePath
     val parts: List<UIMessagePart> = when {
         kind == TransferKind.TEXT -> listOf(UIMessagePart.Text(text.orEmpty()))
-        savedPath == null -> listOf(UIMessagePart.Text(describeRecord(this)))
+        localPath == null -> listOf(UIMessagePart.Text(describeRecord(this)))
         // 必须带 file:// scheme：点文件卡走 openLocalFile，裸路径会抛 Uri lacks 'file' scheme
-        looksLikeImage(fileName) -> listOf(UIMessagePart.Image(url = "file://" + savedPath))
+        looksLikeImage(fileName) -> listOf(UIMessagePart.Image(url = "file://" + localPath))
         else -> listOf(
             UIMessagePart.Document(
-                url = "file://" + savedPath,
+                url = "file://" + localPath,
                 fileName = fileName,
                 mime = guessMime(fileName),
             ),
@@ -702,6 +749,34 @@ private fun openRecord(context: Context, record: TransferRecord) {
         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching { context.startActivity(intent) }
+}
+
+/** 打开文件所在目录：走系统文件管理器的 DocumentsUI；失败则复制路径兜底 */
+private fun openRecordFolder(context: Context, record: TransferRecord) {
+    val path = record.savedPath ?: record.sourcePath
+    if (path == null) {
+        Toast.makeText(context, "没有本地文件", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val relative = path.removePrefix("/storage/emulated/0/").substringBeforeLast('/')
+    if (relative.isEmpty()) {
+        Toast.makeText(context, path, Toast.LENGTH_LONG).show()
+        return
+    }
+    val encoded = android.net.Uri.encode(relative)
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+        setDataAndType(
+            android.net.Uri.parse("content://com.android.externalstorage.documents/document/primary%3A" + encoded),
+            "vnd.android.document/directory",
+        )
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val ok = runCatching { context.startActivity(intent) }.isSuccess
+    if (!ok) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("folder", path.substringBeforeLast('/')))
+        Toast.makeText(context, "已复制目录路径", Toast.LENGTH_SHORT).show()
+    }
 }
 
 /** 注入会话用的那行说明 */
