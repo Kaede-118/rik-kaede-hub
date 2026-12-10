@@ -41,7 +41,20 @@ from urllib.parse import urlparse, parse_qs, unquote
 STATE_DIR = Path.home() / ".lanbridge"
 STATE_FILE = STATE_DIR / "state.json"
 RECORD_FILE = STATE_DIR / "records.json"
-DOWNLOADS = Path.home() / "Downloads"
+DEFAULT_DOWNLOADS = Path.home() / "Downloads"
+
+
+def downloads_dir() -> Path:
+    """接收目录：优先用 state.json 里配置的，没配就落到系统 Downloads。"""
+    configured = load_state().get("download_dir") or ""
+    path = Path(configured) if configured else DEFAULT_DOWNLOADS
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def downloads_display() -> str:
+    """给界面/日志看的接收目录字符串。"""
+    return str(downloads_dir())
 
 _lock = threading.Lock()
 
@@ -154,7 +167,7 @@ def unique_path(directory: Path, raw_name: str) -> Path:
 
 def save_stream(reader, raw_name: str, length: int | None) -> Path:
     """把请求体边读边写，几十 MB 也不占内存。"""
-    target = unique_path(DOWNLOADS, raw_name)
+    target = unique_path(downloads_dir(), raw_name)
     written = 0
     with target.open("wb") as out:
         while True:
@@ -248,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "ok": True,
                 "peerUrl": state.get("peer_url", ""),
-                "downloads": str(DOWNLOADS),
+                "downloads": downloads_display(),
             })
             return
         if parsed.path == "/api/transfer/records":
@@ -331,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             }
             add_record(record)
             _fire_received(record)
-            print(f"[收到] {target.name} ({target.stat().st_size} B) -> {DOWNLOADS}")
+            print(f"[收到] {target.name} ({target.stat().st_size} B) -> {downloads_dir()}")
             self._json(201, {"name": target.name, "path": str(target)})
             return
 
@@ -380,14 +393,14 @@ def main() -> int:
         globals()["on_received"] = headless_notify
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    downloads_dir().mkdir(parents=True, exist_ok=True)
 
     if args.watch:
         threading.Thread(target=watch_folder, args=(Path(args.watch),), daemon=True).start()
 
     server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
     server.token = args.token  # type: ignore[attr-defined]
-    print(f"[启动] 监听 0.0.0.0:{args.port}，落盘目录 {DOWNLOADS}")
+    print(f"[启动] 监听 0.0.0.0:{args.port}，落盘目录 {downloads_display()}")
     print(f"[启动] 手机地址：{load_state().get('peer_url') or '(等手机报到)'}")
     try:
         server.serve_forever()
