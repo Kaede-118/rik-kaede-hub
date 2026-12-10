@@ -96,6 +96,23 @@ fun Int.formatNumber(): String {
     }
 }
 
+/**
+ * token 数量的统一口径（手机与 WebUI 同一套规则）。
+ *
+ * - <1000 直接写整数，不加 K、不带小数（`856`）；
+ * - 1000 ~ 999_999 写成 `x.xK`，**固定一位小数**（四舍五入）：不会出现 1K / 1.25K 这种宽度不齐的写法；
+ * - ≥1_000_000 写成 `x.xM`，同样固定一位小数；
+ * - **再往上不换单位**：不写 G／B，超过 1000M 也照样是 `1250.0M`。
+ *
+ * 目的：用量行里「缓存 / in / out / 上下文」几个数同一套格式，竖着读得下去。
+ * WebUI 侧有一份同逻辑实现（web-ui/app/lib/format.ts 的 formatTokens），改这里记得同步。
+ */
+fun Int.formatTokens(): String = when {
+    this >= 1_000_000 -> (this / 1_000_000.0).toFixed(1) + "M"
+    this >= 1_000 -> (this / 1000.0).toFixed(1) + "K"
+    else -> this.toString()
+}
+
 fun Float.toFixed(digits: Int = 0) = "%.${digits}f".format(this)
 fun Double.toFixed(digits: Int = 0) = "%.${digits}f".format(this)
 

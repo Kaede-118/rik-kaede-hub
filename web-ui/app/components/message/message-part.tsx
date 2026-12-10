@@ -139,7 +139,9 @@ export const MessageParts = React.memo(({
             <ChainOfThought
               key={`thinking-${blockIndex}`}
               className="my-1"
-              collapsedAdaptiveWidth={enableAdaptiveWidth}
+              // 卡片恒全宽，窄/全宽交给里面的思考块自己判断（与移动端一致），
+              // 卡片再自适应收缩会变成「半屏的半屏」
+              collapsedAdaptiveWidth={false}
               collapseLabel={t("message_parts.collapse_thinking")}
               showMoreLabel={(hiddenCount) =>
                 t("message_parts.expand_thinking_steps", { count: hiddenCount })
@@ -153,6 +155,8 @@ export const MessageParts = React.memo(({
                       key={stepKey}
                       reasoning={step.reasoning}
                       collapsedAdaptiveWidth={enableAdaptiveWidth}
+                      // 批次里夹着工具就是工具流：外层全宽，思考块恒全宽
+                      inToolStream={!isReasoningOnlyBlock}
                       isFirst={isFirst}
                       isLast={isLast}
                     />

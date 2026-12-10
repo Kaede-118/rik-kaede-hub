@@ -14,6 +14,13 @@ import { ControlledChainOfThoughtStep } from "../chain-of-thought";
 interface ReasoningStepPartProps {
   reasoning: UIReasoningPart;
   collapsedAdaptiveWidth?: boolean;
+  /**
+   * 这个思考块是否夹在「工具流」批次里（与移动端同一条规则）。
+   *
+   * 在工具流里时外层卡片本身已经全宽，思考块跟着全宽、折叠也不回半宽；
+   * 独立成一个思考块时，思考进行中与工具条等宽（全宽），结束后才收回半宽。
+   */
+  inToolStream?: boolean;
   isFirst?: boolean;
   isLast?: boolean;
 }
@@ -39,7 +46,13 @@ function formatDuration(createdAt?: string, finishedAt?: string | null): number 
   return Math.round(seconds * 10) / 10;
 }
 
-export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, isFirst, isLast }: ReasoningStepPartProps) {
+export function ReasoningStepPart({
+  reasoning,
+  collapsedAdaptiveWidth = false,
+  inToolStream = false,
+  isFirst,
+  isLast,
+}: ReasoningStepPartProps) {
   const loading = reasoning.finishedAt == null;
   const { t } = useTranslation("message");
   const displaySetting = useSettingsStore((state) => state.settings?.displaySetting);
@@ -110,6 +123,12 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
   }, [loading, reasoning.createdAt, durationEnd]);
 
   const preview = expandState === ReasoningCardState.Preview;
+  // 宽度按「所处容器」判：
+  // - 在工具流批次里：外层已经全宽，这里恒全宽，折叠也不回半宽；
+  // - 独立思考块：思考进行中与工具条等宽（全宽），结束后收回半宽；
+  // - 展开态一律全宽。
+  const expanded = expandState === ReasoningCardState.Expanded;
+  const fullWidth = expanded || inToolStream || loading;
 
   // 折叠态的一行预览（与手机端同款）：首行停 2 秒，之后每 0.5 秒推进一行，
   // 思考结束回到第一行。行数用 ref 拿最新值，定时器不能因行数变化重启，
@@ -153,7 +172,11 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
       : t("message_parts.deep_thinking");
 
   return (
-    <div data-part="reasoning" data-reasoning-loading={loading || undefined}>
+    <div
+      data-part="reasoning"
+      data-reasoning-loading={loading || undefined}
+      className={fullWidth ? "w-full" : "w-1/2"}
+    >
       <ControlledChainOfThoughtStep
         expanded={expandState === ReasoningCardState.Expanded}
         onExpandedChange={onExpandedChange}

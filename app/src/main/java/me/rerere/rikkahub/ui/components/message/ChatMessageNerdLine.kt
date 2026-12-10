@@ -70,7 +70,7 @@ import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.estimatedCost
 import me.rerere.rikkahub.data.model.formatCost
 import me.rerere.rikkahub.ui.context.LocalSettings
-import me.rerere.rikkahub.utils.formatNumber
+import me.rerere.rikkahub.utils.formatTokens
 import me.rerere.rikkahub.utils.toFixed
 import java.text.NumberFormat
 import java.time.Duration
@@ -193,7 +193,7 @@ fun ChatMessageNerdLine(
                             icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
                             content = {
                                 // 只留数值，不显示占比：占比在窄屏上会把这一行挤爆
-                                Text(text = "${stringResource(R.string.chat_message_usage_context)} ${contextTokens.formatNumber()}")
+                                Text(text = "${stringResource(R.string.chat_message_usage_context)} ${contextTokens.formatTokens()}")
                             }
                         )
                         if (stats.steps > 1) {
@@ -205,11 +205,11 @@ fun ChatMessageNerdLine(
                         // 输入 / 输出都是多步累计值，不是最后一次请求的数值
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Upload02, stringResource(R.string.chat_message_usage_input)) },
-                            content = { Text(text = "${stats.total.promptTokens.formatNumber()} in") }
+                            content = { Text(text = "${stats.total.promptTokens.formatTokens()} in") }
                         )
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Download04, stringResource(R.string.chat_message_usage_output)) },
-                            content = { Text(text = "${stats.total.completionTokens.formatNumber()} out") }
+                            content = { Text(text = "${stats.total.completionTokens.formatTokens()} out") }
                         )
                     }
 
@@ -224,7 +224,7 @@ fun ChatMessageNerdLine(
                                     content = {
                                         Text(
                                             text = "${stringResource(R.string.chat_message_usage_cached)} " +
-                                                "${stats.total.cachedTokens.formatNumber()} · " +
+                                                "${stats.total.cachedTokens.formatTokens()} · " +
                                                 stringResource(R.string.chat_message_usage_cache_hit, cacheHitRate)
                                         )
                                     }
@@ -363,7 +363,7 @@ private fun ContextUsageBar(
             if (contextLength != null) {
                 val fraction = contextTokens.toFloat() / contextLength
                 Text(
-                    text = "${contextTokens.formatNumber()} / ${contextLength.formatNumber()} · ${(fraction * 100).toFixed(0)}%",
+                    text = "${contextTokens.formatTokens()} / ${contextLength.formatTokens()} · ${(fraction * 100).toFixed(0)}%",
                     color = if (fraction >= 0.9f) colorScheme.error else Color.Unspecified,
                 )
             } else {

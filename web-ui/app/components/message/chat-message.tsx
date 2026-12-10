@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 
 import { estimatedCost, formatCost, isCostConfigured } from "~/lib/cost";
+import { formatTokens } from "~/lib/format";
 import { getConversationMessageAnchorId } from "~/components/conversation-quick-jump";
 import { LanMessageCard } from "./lan-message-card";
 import { ReplyQuoteCard } from "./reply-quote";
@@ -142,8 +143,9 @@ function hasEditableContent(parts: UIMessagePart[]): boolean {
 
 
 
+// 用量行里的 token 数一律走 formatTokens，口径与移动端一致（见 ~/lib/format.ts）
 function formatNumber(value: number): string {
-  return new Intl.NumberFormat().format(value);
+  return formatTokens(value);
 }
 
 function getDurationMs(createdAt: string, finishedAt?: string | null): number | null {

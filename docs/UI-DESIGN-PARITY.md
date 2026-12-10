@@ -45,8 +45,11 @@
 - **移动端**：`ChatMessageReasoning.kt`（`fun ChainOfThoughtScope.ChatMessageReasoningStep`，207）；
   宽度公式 `val fullWidth =`（258）；预览推进 `LaunchedEffect(loading, reasoning.createdAt)`（235）。
   批次卡片宽度 `MessageToolsSummary`（`ChatMessage.kt` 839）。
-- **WebUI**：`reasoning-step-part.tsx`（`export function ReasoningStepPart`，42）；批次容器 `message-part.tsx`（`export const MessageParts`，116）与 `message-tools-row.tsx`（`export function MessageToolsRow`，69）。
-- **状态**：**待同步** —— WebUI 仍是 `w-fit` 自适应宽度，没有「工具流内恒全宽 / 独立块思考结束收半宽」这条规则，也还没有 `inToolStream` 概念。
+- **WebUI**：`reasoning-step-part.tsx`（`export function ReasoningStepPart`，42，参数 `inToolStream`；
+  宽度 `const fullWidth =`）；批次容器 `message-part.tsx`（`export const MessageParts`，116）与
+  `message-tools-row.tsx`（`export function MessageToolsRow`，69）。
+- **状态**：一致（2026-12-10 补齐）。**决定**：WebUI 原来用 `w-fit` 自适应宽度，现按移动端改成
+  硬性的 `w-1/2` / `w-full`；卡片本身不再自适应收缩。
 
 ## 5. 工具条
 
@@ -78,10 +81,19 @@
 
 ## 9. 用量行（nerd line）
 
-- **设计**：上下文占用不显示；输入/输出显示 `x.xK in` / `x.xK out`；不显示单步耗时（仍落库）。
-- **移动端**：`ChatMessageNerdLine.kt`（`fun ChatMessageNerdLine`，87）。
-- **WebUI**：`chat-message.tsx`（`ChatMessageNerdLineRow`，676 / 1482）。
-- **状态**：基本一致，单位格式需要逐项核对。
+- **设计**：
+  1. 显示上下文、累计 in、累计 out、缓存量与命中率、单轮成本、首字、速度、总耗时；**不显示**单步耗时（仍落库）、不显示上下文占比。
+  2. **token 数字统一口径**（两侧共用，必须同步改）：
+     - <1000 → 整数，不带 K、不带小数（`856`）
+     - 1000 ~ 999,999 → `x.xK`，固定一位小数（`12.3K`）
+     - ≥1,000,000 → `x.xM`，固定一位小数（`1.2M`）
+     - **再往上不换单位**：不写 G／B，超过 1000M 也照旧 `1250.0M`
+     整行多种形态并存时也按这套走，例如 `1.2K in / 856 out`。
+- **移动端**：格式函数 `StringUtils.kt`（`fun Int.formatTokens`）；
+  用量行 `ChatMessageNerdLine.kt`（`fun ChatMessageNerdLine`，87）。
+- **WebUI**：格式函数 `web-ui/app/lib/format.ts`（`formatTokens`）；
+  用量行 `chat-message.tsx`（`ChatMessageNerdLineRow`，676 / 1482），内部 `formatNumber` 已改为走 `formatTokens`。
+- **状态**：一致（2026-12-10 统一）。**改一处必须同时改另一处**，两端注释里已互相指路。
 
 ## 10. 局域网消息卡
 
@@ -115,7 +127,7 @@
 
 ## 待办（按本文档推出来的欠账）
 
-1. WebUI 思考块宽度规则（第 4 节）—— 补 `inToolStream` 与半宽/全宽判定。
-2. WebUI 菜单补「多选」「收藏」「翻译」（第 8 节）—— 收藏/翻译需后端接口。
-3. WebUI 生成中的「仅编辑」操作条（第 7 节）。
-4. WebUI 中转站页面（第 12 节）。
+1. WebUI 菜单补「多选」「收藏」「翻译」（第 8 节）—— 收藏/翻译需后端接口。
+2. WebUI 生成中的「仅编辑」操作条（第 7 节）。
+3. WebUI 中转站页面（第 12 节）。
+4. WebUI 缺「三列气泡」等移动端排版开关（第 1 节）—— 属有意差异，桌面端不引入。

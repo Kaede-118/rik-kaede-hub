@@ -101,6 +101,8 @@ export function MessageToolsRow({
       return (
         <ReasoningStepPart
           collapsedAdaptiveWidth={adaptiveWidth}
+          // 这一批里混着工具调用就是「工具流」，思考块恒全宽
+          inToolStream={steps.some((item) => item.type !== "reasoning")}
           isFirst={isFirst}
           isLast={isLast}
           key={"reasoning-" + (step.reasoning.createdAt ?? index)}
