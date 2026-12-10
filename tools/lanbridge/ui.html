@@ -168,6 +168,52 @@ document.getElementById("pickFile").onchange = async (e) => {
 };
 
 document.getElementById("openDir").onclick = () => fetch("/api/open/downloads", { method: "POST" });
+
+// ---- 拖拽发送：把文件拖进窗口就直接发给手机
+async function sendFiles(files) {
+  for (const file of files) {
+    const record = { name: file.name, size: file.size };
+    try {
+      await fetch("/api/send/file?name=" + encodeURIComponent(file.name), {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      });
+    } catch (e) { console.error("发送失败", record, e); }
+  }
+  setTimeout(poll, 200);
+}
+
+let dragDepth = 0;
+document.addEventListener("dragenter", (e) => {
+  e.preventDefault(); dragDepth += 1;
+  document.body.style.outline = "2px dashed var(--accent)";
+});
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.body.style.outline = "";
+});
+document.addEventListener("drop", async (e) => {
+  e.preventDefault(); dragDepth = 0; document.body.style.outline = "";
+  const files = [...(e.dataTransfer?.files || [])];
+  if (files.length) await sendFiles(files);
+});
+
+// ---- 粘贴发送：截图/文件直接粘，纯文字粘到输入框
+document.addEventListener("paste", async (e) => {
+  const items = [...(e.clipboardData?.items || [])];
+  const files = items.filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
+  if (files.length) {
+    e.preventDefault();
+    await sendFiles(files);
+    return;
+  }
+  // 纯文本：如果输入框没聚焦，就填进去（不直接发，避免误触）
+  const text = e.clipboardData?.getData("text/plain");
+  if (text && document.activeElement !== textEl) {
+    textEl.value = (textEl.value || "") + text;
+    textEl.focus();
+  }
+});
 </script>
 </body>
 </html>
