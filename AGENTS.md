@@ -12,6 +12,15 @@ Built with Jetpack Compose, Kotlin, and follows Material 3 Expressive (MD3 Expre
 
 阶段性任务收尾时新建 `docs/HANDOFF-<YYYYMMDD>-<主题>.md`，至少写：一句话现状、分支与提交、已完成、关键决策 / 坑、遗留项、验证方法。按日期新增，不要覆盖旧交接。
 
+## 双端 UI 设计对照（每次构建 APK 必做）
+
+**每次构建 APK 前后都要过一遍 `docs/UI-DESIGN-PARITY.md`**：这份文档按「设计意图 / 移动端位置 / WebUI 位置 / 一致性状态」
+逐条对照两端的同名 UI 元素。构建前更新改动过的条目与行号，并检查有没有「一侧改了、另一侧没跟上」的元素；
+发现欠账就补，补不了就写进文档的待办里。
+
+- 两端同源逻辑（格式化、折叠时机、宽度规则、菜单项）必须**同时改**，不能只改一边；文档里标注了互相指路的位置。
+- 有意差异（如桌面端不做左滑手势、手机端不做桥通断提示）要写清理由，避免下次被当成漏改。
+
 ## Design Language
 
 The UI follows Material 3 Expressive. New and reworked screens should match it rather than the older baseline
