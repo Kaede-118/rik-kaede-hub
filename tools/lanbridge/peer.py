@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import uuid
+import urllib.error
 import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -229,6 +230,27 @@ def save_stream(reader, raw_name: str, length: int | None) -> Path:
 
 # ---------------------------------------------------------------- 发给手机
 
+def phone_bearer(state: dict, force: bool = False) -> str:
+    """拿手机的接口 token：手机 hello 里给的是访问口令，要先换 JWT 再缓存。"""
+    if not force and state.get("phone_jwt"):
+        return state["phone_jwt"]
+    password = state.get("peer_token") or ""
+    if not password:
+        return ""
+    base = (state.get("peer_url") or "").rstrip("/")
+    try:
+        body = json.dumps({"password": password}).encode("utf-8")
+        request = urllib.request.Request(base + "/api/auth/token", data=body, method="POST")
+        request.add_header("Content-Type", "application/json")
+        with urllib.request.urlopen(request, timeout=8) as response:
+            token = json.loads(response.read().decode("utf-8")).get("token") or ""
+        state["phone_jwt"] = token
+        save_state(state)
+        return token
+    except Exception:
+        return ""
+
+
 def post_to_phone(path: str, data: bytes, content_type: str, timeout: int = 60) -> tuple[int, str]:
     """按记住的手机地址发一次 POST，返回 (状态码, 响应正文)。"""
     state = load_state()
@@ -237,12 +259,26 @@ def post_to_phone(path: str, data: bytes, content_type: str, timeout: int = 60) 
         raise RuntimeError("还没收到手机的报到（peer_url 为空）")
     request = urllib.request.Request(base + path, data=data, method="POST")
     request.add_header("Content-Type", content_type)
-    request.add_header("X-Peer-Name", "电脑")
-    token = state.get("peer_token") or ""
-    if token:
-        request.add_header("Authorization", "Bearer " + token)
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.status, response.read().decode("utf-8", "replace")
+    # 头只能是 latin-1：中文会报 UnicodeEncodeError，这里用 ASCII 名字
+    request.add_header("X-Peer-Name", "PC")
+    bearer = phone_bearer(state)
+    if bearer:
+        request.add_header("Authorization", "Bearer " + bearer)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        # 401 说明缓存的 JWT 过期了：换一次再重试
+        if error.code == 401:
+            bearer = phone_bearer(state, force=True)
+            if bearer:
+                retry = urllib.request.Request(base + path, data=data, method="POST")
+                retry.add_header("Content-Type", content_type)
+                retry.add_header("X-Peer-Name", "PC")
+                retry.add_header("Authorization", "Bearer " + bearer)
+                with urllib.request.urlopen(retry, timeout=timeout) as response:
+                    return response.status, response.read().decode("utf-8", "replace")
+        return error.code, error.read().decode("utf-8", "replace") if error.fp else ""
 
 
 def send_file_to_phone(path: Path) -> None:
@@ -289,11 +325,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code: int, payload) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (ConnectionAbortedError, BrokenPipeError):
+            # 对端提前断开（手机端超时/取消）不是错误，别刷屏
+            pass
 
     def _authorized(self) -> bool:
         expected = self.server.token  # type: ignore[attr-defined]
@@ -304,6 +344,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path in ("/", "/ui"):
+            page = (Path(__file__).parent / "ui.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.end_headers()
+            self.wfile.write(page)
+            return
         if parsed.path == "/api/peer/status":
             state = load_state()
             self._json(200, {
@@ -340,6 +388,44 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[报到] 手机地址更新为 {state['peer_url']}")
             self._json(200, {"ok": True})
             return
+
+        # 本机页面用的发送接口：页面拿不到 token，这里只给 127.0.0.1 放行
+        if parsed.path.startswith("/api/send/") or parsed.path == "/api/open/downloads":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._json(403, {"error": "local only"})
+                return
+            if parsed.path == "/api/open/downloads":
+                try:
+                    os.startfile(str(downloads_dir()))  # type: ignore[attr-defined]
+                    self._json(200, {"ok": True})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if parsed.path == "/api/send/text":
+                raw = read_body(self)
+                try:
+                    payload = json.loads(raw.decode("utf-8") or "{}")
+                except Exception:
+                    payload = {}
+                text = str(payload.get("text") or "").strip()
+                if not text:
+                    self._json(400, {"error": "empty text"})
+                    return
+                try:
+                    body = json.dumps({"text": text, "from": "电脑"}, ensure_ascii=False).encode("utf-8")
+                    status, _ = post_to_phone("/api/transfer/text", body, "application/json")
+                    self._json(200 if 200 <= status < 300 else 502, {"status": status})
+                except Exception as exc:
+                    self._json(502, {"error": str(exc)})
+                return
+            if parsed.path == "/api/send/file":
+                name = (query.get("name") or ["file"])[0]
+                raw = read_body(self)
+                temp = unique_path(downloads_dir(), name)
+                temp.write_bytes(raw)
+                send_file_to_phone(temp)
+                self._json(200, {"ok": True})
+                return
 
         if not self._authorized():
             self._json(401, {"error": "unauthorized"})
