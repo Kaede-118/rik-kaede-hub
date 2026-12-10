@@ -1,0 +1,4 @@
+# 可选依赖：装了才有托盘和 Windows toast 通知，不装也能收发
+pystray>=0.19
+pillow>=10.0
+windows-toasts>=1.2

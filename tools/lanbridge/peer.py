@@ -45,6 +45,51 @@ DOWNLOADS = Path.home() / "Downloads"
 
 _lock = threading.Lock()
 
+# 收到文件/文本时的回调（窗口版用它弹 Windows toast）；headless 版保持 None
+on_received = None
+
+
+def _fire_received(record: dict) -> None:
+    """收到东西后通知界面层；回调异常不影响接收流程。"""
+    try:
+        if on_received is not None:
+            on_received(record)
+    except Exception as exc:
+        print(f"[回调] 出错：{exc}")
+
+
+# ---- headless 模式的 Windows toast（懒加载：只有收到东西才 import，常驻时零开销）
+_notifier = None
+_notifier_ready = False
+
+
+def _lazy_toast(title: str, message: str) -> None:
+    global _notifier, _notifier_ready
+    if not _notifier_ready:
+        _notifier_ready = True
+        try:
+            from windows_toasts import WindowsToaster
+
+            _notifier = WindowsToaster("中转站")
+        except Exception:
+            _notifier = None
+    if _notifier is None:
+        return
+    try:
+        from windows_toasts import Toast
+
+        _notifier.show_toast(Toast([title, message]))
+    except Exception:
+        pass
+
+
+def headless_notify(record: dict) -> None:
+    """headless 的默认回调：弹一条 toast，不占常驻内存（首次收到才加载库）。"""
+    if record.get("kind") == "TEXT":
+        _lazy_toast("收到一条文字", (record.get("text") or "")[:120])
+    else:
+        _lazy_toast("收到文件", record.get("fileName") or "")
+
 
 # ---------------------------------------------------------------- 状态读写
 
@@ -251,7 +296,7 @@ class Handler(BaseHTTPRequestHandler):
             if not text:
                 self._json(400, {"error": "empty text"})
                 return
-            add_record({
+            record = {
                 "id": uuid.uuid4().hex,
                 "direction": "RECEIVED",
                 "kind": "TEXT",
@@ -262,7 +307,9 @@ class Handler(BaseHTTPRequestHandler):
                 "createdAtMs": int(time.time() * 1000),
                 "status": "SUCCESS",
                 "error": None,
-            })
+            }
+            add_record(record)
+            _fire_received(record)
             print(f"[收到] 文本 {len(text)} 字")
             self._json(201, {"ok": True})
             return
@@ -271,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             name = (query.get("name") or ["file"])[0]
             length = int(self.headers.get("Content-Length") or 0)
             target = save_stream(self.rfile, name, length)
-            add_record({
+            record = {
                 "id": uuid.uuid4().hex,
                 "direction": "RECEIVED",
                 "kind": "FILE",
@@ -281,7 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                 "createdAtMs": int(time.time() * 1000),
                 "status": "SUCCESS",
                 "error": None,
-            })
+            }
+            add_record(record)
+            _fire_received(record)
             print(f"[收到] {target.name} ({target.stat().st_size} B) -> {DOWNLOADS}")
             self._json(201, {"name": target.name, "path": str(target)})
             return
@@ -323,7 +372,12 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8081, help="接收端口，默认 8081")
     parser.add_argument("--token", default="", help="与手机约定的 token，空表示不校验")
     parser.add_argument("--watch", default="", help="放置目录：丢进这里的文件会自动发给手机")
+    parser.add_argument("--notify", action="store_true", help="收到文件时弹 Windows toast（默认关，省内存）")
     args = parser.parse_args()
+
+    if args.notify:
+        # 写进模块全局：_fire_received 读的是这个全局名
+        globals()["on_received"] = headless_notify
 
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     DOWNLOADS.mkdir(parents=True, exist_ok=True)

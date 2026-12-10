@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import threading
 import time
 import tkinter as tk
@@ -24,7 +25,25 @@ from tkinter import filedialog, messagebox, ttk
 
 import peer as core
 
+# 托盘与 Windows toast 都是可选依赖：装了才启用，没装就退回窗口内提示。
+#   pip install pystray pillow windows-toasts
+try:
+    import pystray
+    from PIL import Image, ImageDraw
+
+    HAS_TRAY = True
+except Exception:  # 没装 pystray / pillow
+    HAS_TRAY = False
+
+try:
+    from windows_toasts import Toast, WindowsToaster
+
+    HAS_TOAST = True
+except Exception:  # 没装 windows-toasts
+    HAS_TOAST = False
+
 POLL_MS = 1000
+APP_ID = "LanBridge.Transfer"
 
 
 class App:
@@ -82,9 +101,97 @@ class App:
         entry.bind("<Return>", lambda _event: self.send_text())
         ttk.Button(row, text="发送文字", command=self.send_text).pack(side="left", padx=6)
 
+        self.icon = None
+        self._toaster = None
+        # 有托盘时点关闭只收进托盘，别把接收端一起关掉
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._build_tray()
+        core.on_received = self._on_received
+
         self.refresh_status()
         self.refresh_records()
         root.after(POLL_MS, self.poll)
+
+    # ---------------- 托盘 / 通知
+
+    def _build_tray(self) -> None:
+        """有 pystray 就挂一个托盘图标；没有就只留窗口。"""
+        if not HAS_TRAY:
+            self.status_var.set((self.status_var.get() or "") + "  ·  装 pystray 可最小化到托盘")
+            return
+        image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((4, 4, 60, 60), radius=14, fill=(43, 122, 255, 255))
+        draw.polygon([(18, 32), (34, 20), (34, 44)], fill=(255, 255, 255, 255))
+        draw.rectangle((34, 28, 48, 36), fill=(255, 255, 255, 255))
+        menu = pystray.Menu(
+            pystray.MenuItem("显示窗口", lambda: self.root.after(0, self._show_window), default=True),
+            pystray.MenuItem("打开 Downloads", lambda: self.root.after(0, self.open_downloads)),
+            pystray.MenuItem("开机自启（开/关）", lambda: self.root.after(0, self.toggle_autostart)),
+            pystray.MenuItem("退出", lambda: self.root.after(0, self.quit_app)),
+        )
+        self.icon = pystray.Icon(APP_ID, image, "中转站 · 电脑端", menu)
+        threading.Thread(target=self.icon.run, daemon=True).start()
+
+    def _on_close(self) -> None:
+        if self.icon is not None:
+            self.root.withdraw()
+        else:
+            self.root.destroy()
+
+    def _show_window(self) -> None:
+        self.root.deiconify()
+        self.root.lift()
+
+    def quit_app(self) -> None:
+        if self.icon is not None:
+            self.icon.stop()
+        self.root.destroy()
+
+    def toggle_autostart(self) -> None:
+        """把启动脚本写进 / 移出 当前用户的启动目录。"""
+        startup = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
+        target = startup / "lanbridge.cmd"
+        if target.exists():
+            target.unlink()
+            self.notify("中转站", "已关闭开机自启")
+            return
+        startup.mkdir(parents=True, exist_ok=True)
+        script = Path(__file__).resolve()
+        line1 = "@echo off"
+        line2 = 'start "" "' + sys.executable + '" "' + str(script) + '"'
+        target.write_text(line1 + "\r\n" + line2 + "\r\n", encoding="utf-8")
+        self.notify("中转站", "已开启开机自启")
+
+    def _on_received(self, record: dict) -> None:
+        """收到东西：弹 Windows toast，并让界面刷新。"""
+        if record.get("kind") == "TEXT":
+            title = "收到一条文字"
+            body = (record.get("text") or "")[:120]
+        else:
+            title = "收到文件"
+            body = record.get("fileName") or ""
+        self.notify(title, body)
+        self.root.after(0, self.refresh_records)
+
+    def notify(self, title: str, message: str) -> None:
+        """优先 Windows toast，其次托盘气泡，都没有就什么都不做。"""
+        if HAS_TOAST:
+            try:
+                # 这个版本的 windows-toasts 不接受 text_heading，用两行文本代替标题+正文
+                if self._toaster is None:
+                    self._toaster = WindowsToaster("中转站")
+                self._toaster.show_toast(Toast([title, message]))
+                return
+            except Exception:
+                pass
+        if self.icon is not None:
+            try:
+                self.icon.notify(message, title)
+                return
+            except Exception:
+                pass
+        self.status_var.set(f"{title}：{message}")
 
     # ---------------- 后台动作
 
@@ -190,10 +297,15 @@ def main() -> int:
     core.STATE_DIR.mkdir(parents=True, exist_ok=True)
     core.DOWNLOADS.mkdir(parents=True, exist_ok=True)
 
-    # 接收端跑在后台线程，界面只管展示与发送
-    server = core.ThreadingHTTPServer(("0.0.0.0", args.port), core.Handler)
-    server.token = args.token  # type: ignore[attr-defined]
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # 接收端跑在后台线程，界面只管展示与发送。
+    # 端口被占说明 headless 常驻已经在跑（省内存的推荐形态），这里只当界面用。
+    server = None
+    try:
+        server = core.ThreadingHTTPServer(("0.0.0.0", args.port), core.Handler)
+        server.token = args.token  # type: ignore[attr-defined]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    except OSError:
+        print(f"[提示] 端口 {args.port} 已被占用，按「只开界面」运行")
 
     root = tk.Tk()
     App(root, args.port, args.token, args.watch)
@@ -201,7 +313,8 @@ def main() -> int:
         root.mainloop()
     except KeyboardInterrupt:
         pass
-    server.shutdown()
+    if server is not None:
+        server.shutdown()
     return 0
 
 
