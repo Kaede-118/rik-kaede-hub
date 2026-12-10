@@ -21,6 +21,12 @@ Built with Jetpack Compose, Kotlin, and follows Material 3 Expressive (MD3 Expre
 - 两端同源逻辑（格式化、折叠时机、宽度规则、菜单项）必须**同时改**，不能只改一边；文档里标注了互相指路的位置。
 - 有意差异（如桌面端不做左滑手势、手机端不做桥通断提示）要写清理由，避免下次被当成漏改。
 
+## 更新日志推送（RKH）
+
+构建并安装完、且有用户可见改动时，用 `POST /api/messages/lan` 把更新日志推一份到手机最新会话。
+**`expect` 默认用 `reply`**（唤起一轮回复，方便手机那边就着日志追问细节）；只有明确要「只入库、不打扰」时才用 `none`。
+正文首行固定 `【来自 DSH 的小结推送】`，第二行写来源（会话 id 前 8 位 · 会话标题）。
+
 ## Design Language
 
 The UI follows Material 3 Expressive. New and reworked screens should match it rather than the older baseline
