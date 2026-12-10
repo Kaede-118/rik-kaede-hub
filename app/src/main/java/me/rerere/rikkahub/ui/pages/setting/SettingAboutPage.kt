@@ -58,19 +58,10 @@ import androidx.compose.ui.util.fastForEach
 import androidx.core.content.ContextCompat
 import androidx.graphics.shapes.Morph
 import kotlin.math.roundToInt
-import me.rerere.hugeicons.stroke.Book01
 import me.rerere.hugeicons.stroke.Alert02
-import me.rerere.hugeicons.stroke.InLove
-import android.content.Intent
-import android.content.ActivityNotFoundException
-import android.widget.Toast
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Code
-import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.File02
-import me.rerere.hugeicons.stroke.Github
-import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
@@ -85,10 +76,8 @@ import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.easteregg.EmojiBurstHost
 
-// 本站仓库与自制官网；上游原版仓库按许可标明出处
+// 本分叉仓库：只留许可一栏指回自己的 LICENSE，别处不再出现上游站点与仓库
 private const val GITHUB_REPO_URL = "https://github.com/MiaoWuNYA/rikkahub-sillytavern-android"
-private const val WEBSITE_URL = "https://rikkahub.luoca.cn"
-private const val UPSTREAM_REPO_URL = "https://github.com/rikkahub/rikkahub"
 
 @Composable
 fun SettingAboutPage() {
@@ -116,7 +105,7 @@ fun SettingAboutPage() {
     }
     // 直接画图标的各层：整张图标带着系统的图标蒙版，会和变形的轮廓叠在一起
     val logoLayers = remember(context) {
-        val icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher)
+        val icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher_cat_head)
         if (icon is AdaptiveIconDrawable) listOfNotNull(icon.background, icon.foreground) else listOfNotNull(icon)
     }
     // 表情从 logo 中心喷出，坐标要换算到 EmojiBurstHost 里
@@ -229,7 +218,7 @@ fun SettingAboutPage() {
                             ),
                             leadingContent = { CardGroupIcon(HugeIcons.Code, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = {
-                                Text(stringResource(R.string.about_page_custom_build, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE))
+                                Text("rik-kaede-hub ${BuildConfig.GIT_COMMIT}")
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_version)) },
                         )
@@ -253,60 +242,12 @@ fun SettingAboutPage() {
                     val containerColor = MaterialTheme.colorScheme.tertiaryContainer
                     val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                     CardGroup {
+                        // 许可证是唯一保留的外链：不指向上游站点，只回本仓库的 LICENSE
                         item(
-                            onClick = { context.openUrl(WEBSITE_URL) },
-                            leadingContent = { CardGroupIcon(HugeIcons.Earth, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(WEBSITE_URL) },
-                            headlineContent = { Text(stringResource(R.string.about_page_website)) },
-                        )
-                        // Github 条目指向本站仓库
-                        item(
-                            onClick = { context.openUrl(GITHUB_REPO_URL) },
-                            leadingContent = { CardGroupIcon(HugeIcons.Github, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(GITHUB_REPO_URL) },
-                            headlineContent = { Text(stringResource(R.string.about_page_github)) },
-                        )
-                        // 上游留在下面：本版衍生自它，按许可该标明出处，
-                        // 想对照原版的用户也找得到。
-                        item(
-                            onClick = { context.openUrl(UPSTREAM_REPO_URL) },
-                            leadingContent = { CardGroupIcon(HugeIcons.Package, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(UPSTREAM_REPO_URL) },
-                            headlineContent = { Text(stringResource(R.string.about_page_author_repo)) },
-                        )
-                        item(
-                            onClick = { context.openUrl("$UPSTREAM_REPO_URL/blob/master/LICENSE") },
+                            onClick = { context.openUrl("$GITHUB_REPO_URL/blob/master/LICENSE") },
                             leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("$UPSTREAM_REPO_URL/blob/master/LICENSE") },
+                            supportingContent = { Text("$GITHUB_REPO_URL/blob/master/LICENSE") },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
-                        )
-                        item(
-                            onClick = { context.openUrl("https://rikkahub.luoca.cn/docs/") },
-                            leadingContent = { CardGroupIcon(HugeIcons.Book01, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_documentation_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_documentation)) },
-                        )
-                        item(
-                            onClick = { navController.navigate(Screen.SettingDonate) },
-                            leadingContent = { CardGroupIcon(HugeIcons.InLove, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_donate_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_donate)) },
-                        )
-                        item(
-                            onClick = {
-                                val shareText = context.getString(R.string.setting_page_share_text)
-                                val intent = Intent(Intent.ACTION_SEND)
-                                intent.type = "text/plain"
-                                intent.putExtra(Intent.EXTRA_TEXT, shareText)
-                                try {
-                                    context.startActivity(Intent.createChooser(intent, context.getString(R.string.setting_page_share)))
-                                } catch (e: ActivityNotFoundException) {
-                                    Toast.makeText(context, context.getString(R.string.setting_page_no_share_app), Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            leadingContent = { CardGroupIcon(HugeIcons.Share04, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text(stringResource(R.string.setting_page_share_desc)) },
-                            headlineContent = { Text(stringResource(R.string.setting_page_share)) },
                         )
                     }
                 }

@@ -7,8 +7,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,6 +31,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -210,6 +216,40 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     val showThinkingTitle = loading && thinkingTitle != null
     val chatFontFamily = LocalTextStyle.current.fontFamily
 
+    // 折叠态的一行预览：思维链按行切开，只显示当前这一行的开头。
+    // 第一行先停 2 秒，之后每 0.5 秒切下一行（不更快）；思考结束回到第一行。
+    val previewLines = reasoning.reasoning.lines()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    // 行数会随思维链增长：循环里读最新值，别把它当 LaunchedEffect 的 key，
+    // 否则每长一行就重启定时器、index 归零，永远停在第一行。
+    val latestPreviewLines = rememberUpdatedState(previewLines)
+    var previewIndex by remember(reasoning.createdAt) { mutableStateOf(0) }
+    LaunchedEffect(loading, reasoning.createdAt) {
+        if (!loading) {
+            // 思考结束（或流结束）一律回到第一行，不停在中间那行
+            previewIndex = 0
+            return@LaunchedEffect
+        }
+        previewIndex = 0
+        // 第一行先停 2 秒，之后每 0.5 秒切下一行
+        delay(2_000)
+        while (isActive) {
+            delay(500)
+            val size = latestPreviewLines.value.size
+            if (size > 0) previewIndex = (previewIndex + 1) % size
+        }
+    }
+    val previewLine = previewLines.getOrNull(previewIndex)
+
+    // 宽度由自己按展开状态控制：折叠半屏、展开与工具条同宽。
+    // 外层批次卡片感知不到内层的展开（单思考块没有摘要按钮），
+    // 交给它就会「点开了还是半屏」。
+    Box(
+        modifier = Modifier.fillMaxWidth(
+            if (state.expandState == ReasoningCardState.Expanded) 1f else 0.5f,
+        ),
+    ) {
     ControlledChainOfThoughtStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
         onExpandedChange = { state.onExpandedChange(it, loading) },
@@ -225,16 +265,28 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
             if (showThinkingTitle) {
                 ReasoningTitle(title = thinkingTitle!!)
             } else {
-                Text(
-                    text = stringResource(
-                        R.string.deep_thinking_seconds,
-                        // 整数秒：小数位每秒都在变，看着抖
-                        state.duration.inWholeSeconds.toFloat()
-                    ),
-                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
-                    color = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.shimmer(isLoading = loading),
-                )
+                // 两行：第一行「思考 · N 秒」，第二行只放预览（单行截断、跟随推进）
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.deep_thinking_seconds,
+                            // 整数秒：小数位每秒都在变，看着抖
+                            state.duration.inWholeSeconds.toFloat()
+                        ),
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.shimmer(isLoading = loading),
+                    )
+                    if (previewLine != null) {
+                        Text(
+                            text = previewLine,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = chatFontFamily),
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         },
         extra = {
@@ -260,6 +312,7 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
             )
         },
     )
+    }
 }
 
 

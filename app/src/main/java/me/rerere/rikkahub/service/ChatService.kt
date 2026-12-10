@@ -99,6 +99,9 @@ import me.rerere.rikkahub.data.ai.tools.createFileTools
 import me.rerere.rikkahub.data.ai.tasks.BackgroundTaskManager
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.createBackgroundTaskTools
+import me.rerere.ai.ui.ReplyRef
+import me.rerere.rikkahub.data.ai.tools.LAN_MESSAGE_MAX_CHARS
+import me.rerere.rikkahub.data.ai.tools.LAN_MESSAGE_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.createPcChannelTools
 import me.rerere.rikkahub.data.pc.PcChannelClient
 import me.rerere.rikkahub.data.ai.tools.createShellTools
@@ -143,6 +146,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.datastore.getCurrentAssistant
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.memory.CrossWindowMemoryStore
+import me.rerere.rikkahub.data.memory.MemoryNote
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.toMergedMessageNode
 import me.rerere.rikkahub.data.model.Assistant
@@ -174,6 +178,7 @@ import me.rerere.rikkahub.data.repository.memoryId
 import me.rerere.rikkahub.web.BadRequestException
 import me.rerere.rikkahub.web.NotFoundException
 import me.rerere.rikkahub.utils.applyPlaceholders
+import me.rerere.rikkahub.utils.toQuotePreview
 import me.rerere.workspace.WorkspaceShellStatus
 import me.rerere.rikkahub.utils.sendNotification
 import me.rerere.rikkahub.utils.cancelNotification
@@ -311,6 +316,119 @@ class ChatService(
         onSessionRemoved = memoryConsolidationScheduler::onConversationLeft,
     )
 
+    /**
+     * AI 主动引用：把回复里的 `[[quote:a3f2c1]]` 转成 replyTo，并从正文里抹掉。
+     *
+     * 用短标签匹配（模型在请求里看到的就是 `[#a3f2c1]`），找不到对应消息就把标记删掉、不设引用，
+     * 免得一个笔误让整条回复带着垃圾标记显示出来。
+     */
+    private fun applyAiQuoteMarker(session: ConversationSession) {
+        val conversation = session.state.value
+        val messages = conversation.currentMessages
+        val index = messages.indexOfLast { it.role == MessageRole.ASSISTANT }
+        if (index < 0) return
+        val message = messages[index]
+        val textIndex = message.parts.indexOfFirst { it is UIMessagePart.Text }
+        if (textIndex < 0) return
+        val part = message.parts[textIndex] as UIMessagePart.Text
+        val match = findAiQuoteMarker(part.text)
+        // 模型有时不写指令、而是把上下文里的引用块整段抄出来；块里带着摘要，
+        // 就按摘要前 20 字回找原消息，同样转成引用（而不是只把块删掉）。
+        val echoedPreview = AI_QUOTED_BLOCK_RE.findAll(part.text)
+            .firstOrNull { block -> AI_QUOTE_CODE_RE.findAll(part.text).none { it.range.first in block.range } }
+            ?.value
+            ?.substringAfter("]")
+            ?.substringBeforeLast("[/引用的消息")
+            ?.trim()
+            ?.take(40)
+            ?.takeIf { it.isNotEmpty() }
+
+        // 语法：-N（整条消息）或 -N:M（该消息第 M 个正文气泡，M 从 1 数）
+        val quoteSpec = match?.groupValues?.get(1)?.trim()
+        val offsetRaw = quoteSpec?.substringBefore(':')?.toIntOrNull()
+        val partOrdinal = quoteSpec
+            ?.substringAfter(':', missingDelimiterValue = "")
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
+
+        val offsetTarget = match?.let { found ->
+            // 位置形式的兜底：提示词要求写 [[quote:-N]]（负数=往前数），
+            // 但模型经常漏负号；两种都按「往前 N 条」解释。
+            // 位置天生容易差一格（工具步/思考步会让下标与模型理解不同步），
+            // 所以优先用下面「开头几个字」的文本匹配。
+            val raw = offsetRaw ?: return@let null
+            val offset = if (raw > 0) -raw else raw
+            val candidate = messages.lastIndex + offset
+            if (candidate in messages.indices && candidate != messages.lastIndex) messages[candidate] else null
+        }
+
+        // 文本形式（更可靠）：[[quote:被引用消息开头几个字]]，
+        // 在历史里找「包含这串字」的最后一条，比数下标稳。
+        val textTarget = quoteSpec
+            ?.takeIf { offsetRaw == null }
+            ?.let { key ->
+                val normalizedKey = normalizeForQuoteMatch(key)
+                if (normalizedKey.isEmpty()) null
+                else messages.lastOrNull { candidate ->
+                    candidate.id != message.id &&
+                        normalizeForQuoteMatch(candidate.toText()).contains(normalizedKey)
+                }
+            }
+        val target = textTarget ?: echoedPreview?.let { preview ->
+            val key = preview.take(20)
+            messages.lastOrNull { candidate ->
+                candidate.id != message.id && candidate.toText().trim().take(20) == key
+            }
+        } ?: offsetTarget?.takeIf { it.id != message.id }
+
+        // 引用细化到 part：-N:M 时把「第 M 个正文」换算成 parts 里的下标，
+        // 摘要也只取那一段，避免「引用最后一段却显示第一段」。
+        val targetPartIndex = target?.let { quoted ->
+            partOrdinal?.let { ordinal ->
+                quoted.parts.indices
+                    .filter { quoted.parts[it] is UIMessagePart.Text }
+                    .getOrNull(ordinal - 1)
+            }
+        }
+        val previewText = target?.let { quoted ->
+            val partText = targetPartIndex?.let { index ->
+                (quoted.parts.getOrNull(index) as? UIMessagePart.Text)?.text
+            }
+            partText ?: quoted.toText()
+        }
+
+        // 摘掉指令标记和复读出来的引用块，再收拾多余空行
+        val cleaned = (match?.let { part.text.removeRange(it.range) } ?: part.text)
+            .replace(AI_QUOTED_BLOCK_RE, "")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+        if (cleaned == part.text.trim()) return
+        val updated = if (target != null) {
+            message.copy(
+                parts = message.parts.toMutableList().also {
+                    it[textIndex] = part.copy(text = cleaned)
+                },
+                replyTo = ReplyRef(
+                    messageId = target.id,
+                    preview = (previewText ?: target.toText()).toQuotePreview(),
+                    role = target.role,
+                    seq = messages.indexOf(target) + 1,
+                    partIndex = targetPartIndex,
+                ),
+            )
+        } else {
+            message.copy(
+                parts = message.parts.toMutableList().also {
+                    it[textIndex] = part.copy(text = cleaned)
+                },
+            )
+        }
+        val next = conversation.updateCurrentMessages(
+            messages.toMutableList().also { it[index] = updated },
+        )
+        appScope.launch { saveConversation(session.id, next) }
+    }
+
     private fun onSessionGenerationFinished(session: ConversationSession, cause: Throwable?) {
         // 取消只来自停止（已自行暂停）或删除，这里再暂停会盖掉停止后用户发送时恢复的队列
         if (cause != null && cause !is CancellationException) session.messageQueue.pause()
@@ -319,10 +437,56 @@ class ChatService(
             }) {
             session.messageQueue.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
+        // AI 主动引用：解析完再派发队列，避免刚生成的标记被别人看到一瞬
+        applyAiQuoteMarker(session)
         appScope.launch { dispatchNextQueuedMessage(session.id) }
     }
 
-    private val database: AppDatabase by lazy {
+    /** 进度类局域网消息的攒批窗口：30 秒内的同源更新合并成一条 */
+private val LAN_PROGRESS_WINDOW_MS = 30_000L
+
+/** key = "conversationId#from"，value = 上次消息 id 与时间戳 */
+private val lanProgressWindows =
+    java.util.concurrent.ConcurrentHashMap<String, Pair<Uuid, Long>>()
+
+/** 局域网消息的期望值：唤起一轮 / 只入库 */
+private val EXPECT_REPLY = "reply"
+private val EXPECT_NONE = "none"
+
+/**
+ * AI 主动引用的内联标记：`[[quote:-2]]` 表示「引用往前第 2 条消息」。
+ *
+ * 用相对位置而不是消息 id：请求里不再给每条消息挂编号，
+ * 随机串模型根本无从得知；而「我刚才回复的是前面哪条」它天然清楚。
+ */
+private val AI_QUOTE_RE = Regex("\\[\\[quote:([^\\]]+)]]")
+
+/** 代码块（```围栏）与行内代码：区间里的 [[quote:...]] 只是示例文本 */
+private val AI_QUOTE_CODE_RE = Regex("```[\\s\\S]*?```|`[^`\\n]*`")
+
+/**
+ * 找正文里第一个「不在代码块内」的主动引用标记。
+ *
+ * 回复里贴代码示例时经常出现 `[[quote:-2]]` 字面量；直接按整段正文删，会把示例改坏。
+ * 找到的是代码块内的标记就跳过，继续找后面的。
+ */
+/** 请求里给模型的引用块：[引用的消息 · 角色] 摘要 [/引用的消息]；模型有时会整体复读，需要在输出侧清掉 */
+private val AI_QUOTED_BLOCK_RE = Regex("\\[引用的消息[^\\]]*\\][\\s\\S]*?\\[/引用的消息\\]\\s*")
+
+/** 引用文本匹配前的归一化：去掉 emoji 占位符、空白和标点，统一小写 */
+private fun normalizeForQuoteMatch(text: String): String =
+    text.replace(Regex("\\[emoji:[^\\]]*]"), "")
+        .replace(Regex("\\s+"), "")
+        .lowercase()
+
+private fun findAiQuoteMarker(text: String): MatchResult? {
+    val codeRanges = AI_QUOTE_CODE_RE.findAll(text).map { it.range }.toList()
+    return AI_QUOTE_RE.findAll(text).firstOrNull { marker ->
+        codeRanges.none { range -> marker.range.first in range }
+    }
+}
+
+private val database: AppDatabase by lazy {
         KoinJavaComponent.get<AppDatabase>(AppDatabase::class.java)
     }
 
@@ -710,12 +874,20 @@ class ChatService(
         dispatchNextQueuedMessage(conversationId)
     }
 
-    fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
+    fun sendMessage(
+        conversationId: Uuid,
+        content: List<UIMessagePart>,
+        answer: Boolean = true,
+        replyTo: ReplyRef? = null,
+    ) {
         if (content.isEmptyInputMessage()) return
+        // 用户发了新消息：唤醒正在等的 bg_wait，让它中性返回、本轮继续，
+        // 而不是把整轮 cancel 掉（后台任务本身不受影响）。
+        backgroundTaskManager.notifyUserMessage()
         val session = sessionManager.getOrCreate(conversationId)
         synchronized(session) {
             if (session.messageQueue.state.value.messages.isEmpty()) session.messageQueue.resume()
-            session.messageQueue.enqueue(content, answer)
+            session.messageQueue.enqueue(content, answer, replyTo = replyTo)
             dispatchNextQueuedMessage(conversationId)
         }
     }
@@ -806,6 +978,8 @@ class ChatService(
                     messageNodes = currentConversation.messageNodes + UIMessage(
                         role = MessageRole.USER,
                         parts = processedContent,
+                        // 引用跟着待发消息一起走：队列里排过队也不会丢
+                        replyTo = queued.replyTo,
                     ).toMessageNode(),
                 )
                 saveConversation(conversationId, newConversation)
@@ -897,7 +1071,134 @@ class ChatService(
                 addError(e, conversationId)
             }
         }
-        session.setJob(job)
+        // 正在生成时不占用 job 槽位：否则会把那一轮的 job 引用顶掉，
+        // isGenerating 立刻变 false，正在飞的工具调用会被标成「被中断」。
+        // 注入只入队，等当前这一步跑完、agent loop 到边界再消费。
+        if (previousJob?.isActive != true) {
+            session.setJob(job)
+        }
+    }
+
+    /**
+     * 局域网消息：把外部推来的内容作为一条 TOOL 消息追加到会话，然后让模型接着回复。
+     *
+     * 与 [injectBackgroundTaskResult] 同构（同样是 TOOL 消息 + 自动触发一轮），
+     * 区别只在于工具名是 [LAN_MESSAGE_TOOL_NAME]，手机端会渲染成专门的卡片；
+     * 正文放 output，来源/回连地址等元数据放 input。
+     */
+    fun injectLanMessage(
+        conversationId: Uuid,
+        from: String,
+        text: String,
+        address: String? = null,
+        title: String? = null,
+        summary: String? = null,
+        note: String? = null,
+        /**
+         * 期望：`reply` 唤起一轮让模型接话，`none` 只入库、不唤起。
+         *
+         * 进度类（`none`）走攒批：30 秒内来自同一 [from] 的更新合并到同一条消息里，
+         * 只替换正文，避免每推一次进度就多一个气泡。
+         */
+        expect: String = EXPECT_REPLY,
+    ) {
+        if (text.isBlank()) return
+        val session = sessionManager.getOrCreate(conversationId)
+        val previousJob = session.getJob()
+        val job = appScope.launch {
+            try {
+                // expect=none 是「旁注」：立即入库让窗口马上能看到，
+                // 即使此刻正在跑阻塞工具也不排队；只有 expect=reply 才需要等上一轮跑完。
+                if (expect != EXPECT_NONE) {
+                    runCatching { previousJob?.join() }
+                }
+                val currentConversation = session.state.value
+
+                // ── 进度类攒批 ──
+                // expect=none 的消息只更新已有那条气泡，不新开节点：
+                // 30 秒内来自同一个 from 的多次更新视为同一段进度。
+                val batchKey = conversationId.toString() + "#" + from
+                val now = System.currentTimeMillis()
+                val previous = lanProgressWindows[batchKey]
+                if (expect == EXPECT_NONE && previous != null &&
+                    now - previous.second <= LAN_PROGRESS_WINDOW_MS &&
+                    currentConversation.currentMessages.any { it.id == previous.first }
+                ) {
+                    val targetId = previous.first
+                    val replaced = currentConversation.messageNodes.map { node ->
+                        if (node.messages.none { it.id == targetId }) {
+                            node
+                        } else {
+                            node.copy(messages = node.messages.map { message ->
+                                if (message.id != targetId) {
+                                    message
+                                } else {
+                                    message.copy(parts = message.parts.map { part ->
+                                        when (part) {
+                                            // 进度类注入现在存成 Tool part：正文在 output 里，
+                                            // 只替换 Text 会一个都换不到，然后整条消息被丢掉。
+                                            is UIMessagePart.Text ->
+                                                part.copy(text = text.take(LAN_MESSAGE_MAX_CHARS))
+                                            is UIMessagePart.Tool ->
+                                                part.copy(
+                                                    output = listOf(
+                                                        UIMessagePart.Text(text.take(LAN_MESSAGE_MAX_CHARS)),
+                                                    ),
+                                                )
+                                            else -> part
+                                        }
+                                    })
+                                }
+                            })
+                        }
+                    }
+                    saveConversation(conversationId, currentConversation.copy(messageNodes = replaced))
+                    lanProgressWindows[batchKey] = targetId to now
+                    return@launch
+                }
+
+                val lanPart = UIMessagePart.Tool(
+                    toolCallId = "lan_" + java.util.UUID.randomUUID().toString().replace("-", "").take(12),
+                    toolName = LAN_MESSAGE_TOOL_NAME,
+                    input = buildJsonObject {
+                        put("from", from)
+                        title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                        summary?.takeIf { it.isNotBlank() }?.let { put("summary", it) }
+                        note?.takeIf { it.isNotBlank() }?.let { put("note", it) }
+                        address?.takeIf { it.isNotBlank() }?.let { put("address", it) }
+                    }.toString(),
+                    output = listOf(UIMessagePart.Text(text.take(LAN_MESSAGE_MAX_CHARS))),
+                    finishedAt = kotlin.time.Clock.System.now(),
+                )
+                val lanMessage = UIMessage(
+                    role = MessageRole.TOOL,
+                    parts = listOf(lanPart),
+                )
+                saveConversation(
+                    conversationId,
+                    currentConversation.copy(
+                        messageNodes = currentConversation.messageNodes + lanMessage.toMessageNode(),
+                    ),
+                )
+                if (expect == EXPECT_NONE) {
+                    lanProgressWindows[batchKey] = lanMessage.id to now
+                }
+                // reply 才唤起一轮；none（进度播报）只入库，不进请求
+                if (expect != EXPECT_NONE) {
+                    handleMessageComplete(conversationId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                addError(e, conversationId)
+            }
+        }
+        // 正在生成时不要占用 generation job 槽位：否则会把那一轮的 job 引用顶掉，
+        // isGenerating 立刻变 false，界面与队列都以为这一轮结束了（表现为「卡住/被打断」）。
+        // 注入任务本身照常跑完，只是不接管这个槽位。
+        if (previousJob?.isActive != true) {
+            session.setJob(job)
+        }
     }
 
     /**
@@ -1675,7 +1976,39 @@ class ChatService(
 
             // check invalid messages
             checkInvalidMessages(conversationId)
-            val conversation = getConversationFlow(conversationId).value
+            var conversation = getConversationFlow(conversationId).value
+
+            // ── 记忆注入块落库 ──
+            // 记忆被后台整理改写后，把「改动文件全文 + diff」写成一条 system 消息进历史。
+            // 位置固定才有前缀缓存可吃，而不是每轮重新拼到请求末尾（每次都落在新位置，
+            // 缓存必然失效）。首次注入给整份 memory_system，之后只给补丁。
+            val memoryFiles: List<me.rerere.rikkahub.data.model.MemoryFile> =
+                if (assistant.enableMemory) {
+                    memoryRepository.getFiles(assistant.memoryId)
+                } else {
+                    emptyList()
+                }
+            runCatching {
+                MemoryNote.buildNote(
+                    memories = memoryFiles,
+                    history = conversation.currentMessages,
+                    compact = assistant.enableMemoryRag && !settings.huadengSettings.enableTavernMode,
+                )?.let { note ->
+                    val nodes = conversation.messageNodes.toMutableList()
+                    // 插在最后一条用户消息之前：之后的追加都排在它后面，
+                    // 补丁位置固定，前缀不会因它而分叉
+                    val insertAt = nodes.indexOfLast { node ->
+                        node.messages.getOrNull(node.selectIndex)?.role == MessageRole.USER
+                    }.takeIf { it >= 0 } ?: nodes.size
+                    nodes.add(insertAt, note.toMessageNode())
+                    val updated = conversation.copy(
+                        messageNodes = nodes,
+                        updateAt = Instant.now(),
+                    )
+                    updateConversation(conversationId, updated)
+                    conversation = updated
+                }
+            }
 
             // 预构建工具列表只为提前校验（非法 MCP 服务名在此抛错暂停队列）；
             // 实际请求的工具列表在生成时另行构建，此处的结果不使用。
@@ -1750,7 +2083,7 @@ class ChatService(
                 conversationModeInjectionIds = conversation.modeInjectionIds,
                 conversationLorebookIds = conversation.lorebookIds,
                 workspaceCwd = conversation.workspaceCwd,
-                memories = memoryRepository.getFiles(assistant.memoryId),
+                memories = memoryFiles,
                 inputTransformers = buildGenerationInputTransformers(assistant, settings),
                 outputTransformers = outputTransformers,
                 tools = buildGenerationTools(
@@ -1928,14 +2261,24 @@ class ChatService(
         updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
     }
 
+    /**
+     * 用户插话 / 停止 / 重启导致本轮提前结束时，给未执行工具补的占位输出。
+     *
+     * 口径必须中性：只说明「这轮停了、工具没跑」，不要出现 error / interrupted / 失败 这类词，
+     * 否则模型会把「用户插话」误判成自己的错误。bg_wait / bg_log 单独给一句，
+     * 明确「任务还在后台跑，之后继续取」。
+     */
     private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool {
-        return tool.copy(
-            output = listOf(
-                UIMessagePart.Text(
-                    """{"status":"not_executed","error":"This tool did not run: the turn was interrupted (app restart, stop, or a newer turn replaced it). Call it again if you still need the result."}"""
-                )
-            )
-        )
+        val message = if (tool.toolName == "bg_wait" || tool.toolName == "bg_log") {
+            "用户插话了，本轮先停下等待；任务仍在后台跑，之后用 bg_wait 或 bg_log 继续取。"
+        } else {
+            "本轮已停下，这个工具没有执行；还需要结果的话下一轮再调用一次。"
+        }
+        val json = buildJsonObject {
+            put("status", "not_executed")
+            put("message", message)
+        }.toString()
+        return tool.copy(output = listOf(UIMessagePart.Text(json)))
     }
 
     /**
@@ -2108,8 +2451,42 @@ class ChatService(
                     )
                 )
             }
-        }
+        }.map { it.withTitleParameter() }
     }
+
+    /**
+     * 本地工具统一包装：给 schema 追加 `title` 参数。
+     *
+     * 标 required 是为了让模型每次调用前先想清楚「自己在干嘛」；
+     * 服务端**不做硬校验**——漏填就当没填，UI 回退到现有推断，不报错也不重试。
+     * 三方 / MCP 工具的 schema 不是 Obj 时原样返回。
+     */
+    private fun Tool.withTitleParameter(): Tool = copy(
+        parameters = {
+            val base = parameters()
+            if (base !is InputSchema.Obj) {
+                base
+            } else {
+                InputSchema.Obj(
+                    properties = buildJsonObject {
+                        base.properties.forEach { (key, value) -> put(key, value) }
+                        put(
+                            "title",
+                            buildJsonObject {
+                                put("type", "string")
+                                put(
+                                    "description",
+                                    "One short Chinese sentence describing what this call does; " +
+                                        "shown as the tool card title.",
+                                )
+                            },
+                        )
+                    },
+                    required = (base.required ?: emptyList()) + "title",
+                )
+            }
+        },
+    )
 
     /**
      * 主动消息生成：与前台聊天共用同一份装配（system、工具面、转换器、sessionId）。

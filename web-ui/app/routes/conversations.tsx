@@ -7,6 +7,12 @@ import {
   getConversationMessageAnchorId,
 } from "~/components/conversation-quick-jump";
 import { BackgroundTasksButton } from "~/components/background-tasks";
+import {
+  BridgeStatusBanner,
+  markBridgeAlive,
+  markBridgeDown,
+} from "~/components/bridge-status-banner";
+import { WebuiSettingsButton } from "~/components/webui-settings";
 import { ConversationSidebar } from "~/components/conversation-sidebar";
 import {
   Conversation,
@@ -35,6 +41,7 @@ import { convertConversationToMarkdown, downloadMarkdown } from "~/lib/export-ma
 import { cn } from "~/lib/utils";
 import api, { sse } from "~/services/api";
 import { useChatInputStore, useAppStore } from "~/stores";
+import { buildReplyRef, getQuoteTarget, setQuoteTarget, useQuoteTarget } from "~/stores/reply-quote";
 import { WorkbenchHost } from "~/components/workbench/workbench-host";
 import {
   useWorkbench,
@@ -395,9 +402,14 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
     setDetailLoading(true);
     setDetailError(null);
 
-    const abortController = new AbortController();
+    let abortController = new AbortController();
+    let retryTimer: number | null = null;
+    let heartbeatTimer: number | null = null;
+    let lastEventAt = Date.now();
 
-    api
+    // 拉一次完整快照：首次进入、断线重连、页面回到前台都靠它补齐缺口
+    const fetchDetail = () => {
+      api
       .get<ConversationDto>(`conversations/${activeId}`)
       .then((data) => {
         if (!mounted) return;
@@ -413,11 +425,28 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
         if (!mounted) return;
         setDetailLoading(false);
       });
+    };
 
+    const scheduleReconnect = () => {
+      if (!mounted || retryTimer !== null) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (mounted) connect();
+      }, 2000);
+    };
+
+    const connect = () => {
+      // 重连前先补快照，断联期间漏掉的几条就靠这一步同步回来
+      fetchDetail();
+      abortController = new AbortController();
+      lastEventAt = Date.now();
     void sse<ConversationStreamEvent>(
       `conversations/${activeId}/stream`,
       {
         onMessage: ({ event, data }) => {
+          lastEventAt = Date.now();
+          idleProbes = 0;
+          markBridgeAlive();
           // 性能埋点：记录 SSE 事件到达的时刻，markdown.tsx 渲染完成后对比，
           // 用来量「数据到了 → 画面出来」这段延迟。探测完可整体删掉。
           if (typeof performance !== "undefined" && (event === "node_update" || event === "snapshot")) {
@@ -462,16 +491,58 @@ function useConversationDetail(activeId: string | null, updateSummary: Conversat
           setDetailError(null);
           setDetailLoading(false);
         },
+        onOpen: () => {
+          lastEventAt = Date.now();
+          idleProbes = 0;
+          markBridgeAlive();
+        },
         onError: (streamError) => {
           if (!mounted) return;
           console.error("Conversation detail SSE error:", streamError);
+          // 断了就重连（重连前会先拉快照补缺口）
+          scheduleReconnect();
+        },
+        onClose: () => {
+          if (mounted) scheduleReconnect();
         },
       },
       { signal: abortController.signal },
     );
+    };
+
+    // 心跳探活：每 10 秒看一次，超过 30 秒没有任何事件记一次失败；
+    // 连续 2 次失败（约 40 秒静默）才判定断开并重连 —— 一次抖动不该弹提示。
+    let idleProbes = 0;
+    heartbeatTimer = window.setInterval(() => {
+      if (!mounted) return;
+      if (Date.now() - lastEventAt > 30_000) {
+        idleProbes += 1;
+        if (idleProbes >= 2) {
+          markBridgeDown();
+          abortController.abort();
+          scheduleReconnect();
+        }
+        return;
+      }
+      idleProbes = 0;
+    }, 10_000);
+
+    // 页面从后台切回来也同步一次（比真断网更常见）
+    const onVisibility = () => {
+      if (!document.hidden && mounted) {
+        lastEventAt = Date.now();
+        fetchDetail();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    connect();
 
     return () => {
       mounted = false;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
       abortController.abort();
     };
   }, [activeId, resetDetail, t, updateSummary]);
@@ -610,8 +681,16 @@ function useDraftInputController({
     const parts = getSubmitParts(draftKey);
     if (parts.length === 0) return;
 
+    // 引用跟着这次发送走，发完立即清空，避免下一条还挂着同一个引用
+    const quoteTarget = getQuoteTarget();
+    const replyTo = quoteTarget ? buildReplyRef(quoteTarget) : undefined;
+    setQuoteTarget(null);
+
     if (activeId) {
-      await api.post<{ status: string }>(`conversations/${activeId}/messages`, { parts });
+      await api.post<{ status: string }>(`conversations/${activeId}/messages`, {
+        parts,
+        replyTo,
+      });
       clearDraft(draftKey);
       return;
     }
@@ -622,6 +701,7 @@ function useDraftInputController({
     await api.post<{ status: string }>(`conversations/${conversationId}/messages`, {
       parts,
       folderId,
+      replyTo,
     });
     clearDraft(draftKey);
 
@@ -831,6 +911,9 @@ const ConversationTimeline = React.memo(
     }, [selectedNodeMessages, settings?.costSetting]);
 
     return (
+      <>
+      {/* 桥通断提示：只在翻转时弹出，不占布局 */}
+      <BridgeStatusBanner />
       <Conversation
         className="flex-1 min-h-0"
         conversationId={activeId ?? undefined}
@@ -911,6 +994,7 @@ const ConversationTimeline = React.memo(
                     onDelete={onDelete}
                     onFork={onFork}
                     onRegenerate={onRegenerate}
+                    onQuote={setQuoteTarget}
                     onSelectBranch={onSelectBranch}
                     onToolApproval={onToolApproval}
                     conversationCost={cumulativeCostById.get(message.id) ?? null}
@@ -941,6 +1025,7 @@ const ConversationTimeline = React.memo(
         <ConversationScrollButton />
 
       </Conversation>
+      </>
     );
   },
 );
@@ -1450,6 +1535,7 @@ function ConversationsPageInner() {
               </div>
             ) : null}
           </div>
+          <WebuiSettingsButton />
           <BackgroundTasksButton />
         </div>
 

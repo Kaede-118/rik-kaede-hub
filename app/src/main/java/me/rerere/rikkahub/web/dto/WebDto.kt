@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.core.TokenUsage
 import me.rerere.ai.ui.ModelSnapshot
+import me.rerere.ai.ui.ReplyRef
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -18,6 +19,8 @@ data class SendMessageRequest(
     val parts: List<UIMessagePart>,
     // 新会话首条消息归入的文件夹；已存在的会话忽略
     val folderId: String? = null,
+    /** 这条消息引用了哪条历史消息；WebUI 右键「引用」时带上 */
+    val replyTo: ReplyRef? = null,
 )
 
 @Serializable
@@ -252,6 +255,8 @@ data class MessageDto(
     val isContextCheckpoint: Boolean = false,
     /** 各 part 首次出现时间（毫秒），与 parts 等长；Web 端分段显示发送时间用 */
     val partTimestamps: List<Long> = emptyList(),
+    /** 这条消息引用了哪条历史消息；WebUI 的引用卡片靠它渲染 */
+    val replyTo: ReplyRef? = null,
 )
 
 @Serializable
@@ -277,10 +282,23 @@ data class WebAuthTokenResponse(
 
 // ========== Error Response ==========
 
+/**
+ * 统一错误响应。
+ *
+ * 正常请求一律返回数据本身，只有出错才回这个结构；
+ * 不要把所有请求都回「请查看文档」——调用方会分不清成功失败，重试逻辑会乱。
+ *
+ * @param error 兼容旧客户端的原始消息（与 [message] 相同）
+ * @param code HTTP 状态码
+ * @param message 人类可读的说明
+ * @param doc_url 对应文档入口，出错时可以直接指过去
+ */
 @Serializable
 data class ErrorResponse(
     val error: String,
-    val code: Int
+    val code: Int,
+    val message: String = error,
+    val doc_url: String = "/api",
 )
 
 // ========== SSE Event DTOs ==========
@@ -366,7 +384,8 @@ fun Conversation.toDto(
     id = id.toString(),
     assistantId = assistantId.toString(),
     title = title,
-    messages = messageNodes.map { it.toDto() },
+    // 记忆注入块是给模型看的 system 消息，WebUI 不显示、也不必传（首份约 23KB）
+    messages = messageNodes.filterNot { it.currentMessage.isMemoryNote }.map { it.toDto() },
     chatSuggestions = chatSuggestions,
     isPinned = isPinned,
     customSystemPrompt = customSystemPrompt,
@@ -405,4 +424,5 @@ fun UIMessage.toDto() = MessageDto(
     translation = translation,
     isContextCheckpoint = isContextCheckpoint,
     partTimestamps = partTimestamps,
+    replyTo = replyTo,
 )

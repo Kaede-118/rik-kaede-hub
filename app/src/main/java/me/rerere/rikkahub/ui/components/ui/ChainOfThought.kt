@@ -88,6 +88,13 @@ fun <T> ChainOfThought(
     collapsedVisibleCount: Int = 2,
     collapsedAdaptiveWidth: Boolean = false,
     /**
+     * 折叠状态下的宽度占比（1f = 不限制）。
+     *
+     * 单思考块的秒数每 50ms 刷新一次，按内容自适应会让卡片边缘左右抽动，
+     * 所以折叠时固定成半宽；但**展开后必须放开**，否则正文会被挤成一条窄柱。
+     */
+    collapsedWidthFraction: Float = 1f,
+    /**
      * 折叠态的自定义摘要（例如「思考 ×2 · 计算器」）。
      *
      * 非空时：折叠只显示这一行，展开才逐条显示步骤；为空时沿用「再显示 N 步」行为。
@@ -154,7 +161,17 @@ fun <T> ChainOfThought(
         LocalChainOfThoughtExpanded provides fillStepsWhenExpanded,
     ) {
         Card(
-            modifier = modifier,
+            modifier = modifier.then(
+                when {
+                    // 折叠且要求限宽：固定成指定比例（单思考块的秒数会抽动，不能自适应）
+                    !expanded && collapsedWidthFraction < 1f ->
+                        Modifier.fillMaxWidth(collapsedWidthFraction)
+                    // 展开：必须显式撑满，否则失去 0.5f 之后宽度退回 wrapContent，
+                    // 右侧就会留一截空白、跟下面的工具条对不齐
+                    collapsedWidthFraction < 1f -> Modifier.fillMaxWidth()
+                    else -> Modifier
+                }
+            ),
             colors = cardColors,
             shape = RoundedCornerShape(20.dp),
         ) {

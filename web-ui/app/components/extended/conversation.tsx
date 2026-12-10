@@ -20,6 +20,21 @@ export const ConversationScrollContext = React.createContext<{
   revealBottom: () => void;
 } | null>(null);
 
+/**
+ * 「用户主动展开/收起内容，这次增高别贴底」的通知通道。
+ *
+ * 刻意做成模块级回调而不是放进 Context：
+ * Context 的 value 里带 atBottom，而流式滚动时它会变，
+ * 一变就会把**所有**订阅者（包括全部历史消息的思考块）连带重渲染，
+ * 实测在 140 tok/s 下让渲染延迟中位数从 204ms 涨到 338ms。
+ */
+const holdScrollListeners = new Set<() => void>();
+
+/** 通知当前挂载的会话滚动容器：接下来这次增高不要自动贴底 */
+export function holdConversationScroll() {
+  for (const listener of holdScrollListeners) listener();
+}
+
 export type ConversationProps = ComponentProps<"div"> & {
   /** 当前是否在生成回复：用来决定要不要帮用户往下滚一点 */
   generating?: boolean;
@@ -157,6 +172,25 @@ export const Conversation = ({
     element.scrollTop = element.scrollHeight;
   }, []);
 
+  // 用户主动展开/收起内容时的「静默窗口」截止时间。
+  // 窗口内即使内容变高也不贴底，内容才会朝下铺开而不是把视口拽到底。
+  const ignoreGrowUntilRef = React.useRef(0);
+
+  const holdScroll = React.useCallback(() => {
+    ignoreGrowUntilRef.current = performance.now() + 320;
+    // 同步高度基准：窗口结束后不该把这次展开的高度当成「新增长」再补滚一次
+    const element = ref.current;
+    if (element) lastContentHeightRef.current = element.scrollHeight;
+  }, []);
+
+  // 把 holdScroll 挂进模块级通道：展开/收起组件不需要订阅 Context 就能通知到这里
+  React.useEffect(() => {
+    holdScrollListeners.add(holdScroll);
+    return () => {
+      holdScrollListeners.delete(holdScroll);
+    };
+  }, [holdScroll]);
+
   // 一轮结束：统计行这时才出现，跟随状态就补滚一下
   React.useEffect(() => {
     if (generating) return;
@@ -174,6 +208,8 @@ export const Conversation = ({
       const height = element.scrollHeight;
       const grew = height - lastContentHeightRef.current;
       lastContentHeightRef.current = height;
+      // 用户手动展开/收起引起的增高不贴底（见 holdScroll）
+      if (performance.now() < ignoreGrowUntilRef.current) return;
       // 用户还没手动滚过：消息异步加载完成、图片撑开高度时都贴到底部。
       // 不能只看「第一次拿到高度」，否则加载中占位会提前消耗掉落底时机。
       if (pendingInitialScrollRef.current) {

@@ -1,4 +1,5 @@
 import * as React from "react";
+import { createPortal } from "react-dom";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -28,6 +29,9 @@ import {
 } from "lucide-react";
 
 import { estimatedCost, formatCost, isCostConfigured } from "~/lib/cost";
+import { getConversationMessageAnchorId } from "~/components/conversation-quick-jump";
+import { LanMessageCard } from "./lan-message-card";
+import { ReplyQuoteCard } from "./reply-quote";
 import { useSettingsStore } from "~/stores";
 import type {
   AssistantProfile,
@@ -75,6 +79,8 @@ interface ChatMessageProps {
   conversationCost?: number | null;
   /** 该消息所属助手绑定的工作区；为空时不显示本轮改过的文件 */
   workspaceId?: string | null;
+  /** 右键菜单里选了「引用」：把这条消息交给页面存进输入框的引用条 */
+  onQuote?: (message: MessageDto) => void;
 }
 
 function hasRenderablePart(part: UIMessagePart): boolean {
@@ -335,6 +341,9 @@ const ChatMessageActionsRow = React.memo(({
   const [switchingBranch, setSwitchingBranch] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [forking, setForking] = React.useState(false);
+  // 「选择并复制」：弹一个只读文本框让人自己挑一段，移动端长按菜单同款
+  const [selectCopyOpen, setSelectCopyOpen] = React.useState(false);
+  const selectCopyRef = React.useRef<HTMLTextAreaElement>(null);
 
   const handleCopy = React.useCallback(async () => {
     const text = buildCopyText(message.parts, t);
@@ -344,6 +353,40 @@ const ChatMessageActionsRow = React.memo(({
       await copyTextToClipboard(text);
     } catch {
       // Ignore copy failures to keep action row interaction uninterrupted.
+    }
+  }, [message.parts, t]);
+
+  // 选择并复制：打开后自动全选，方便整段复制或手动框选一部分
+  const selectCopyText = React.useMemo(
+    () => buildCopyText(message.parts, t),
+    [message.parts, t],
+  );
+
+  React.useEffect(() => {
+    if (!selectCopyOpen) return;
+    const timer = window.setTimeout(() => {
+      selectCopyRef.current?.focus();
+      selectCopyRef.current?.select();
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [selectCopyOpen]);
+
+  // 分享：能用系统分享面板就用，不支持的浏览器退回复制
+  const handleShare = React.useCallback(async () => {
+    const text = buildCopyText(message.parts, t);
+    if (!text) return;
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch {
+        // 用户取消或浏览器拒绝，退回复制
+      }
+    }
+    try {
+      await copyTextToClipboard(text);
+    } catch {
+      // 复制失败就算了，不打断操作
     }
   }, [message.parts, t]);
 
@@ -514,6 +557,14 @@ const ChatMessageActionsRow = React.memo(({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align={alignRight ? "end" : "start"}>
+          <DropdownMenuItem onSelect={() => setSelectCopyOpen(true)}>
+            <Copy className="size-3.5" />
+            {t("chat_message.select_and_copy")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void handleShare()}>
+            <ArrowUp className="size-3.5" />
+            {t("chat_message.share")}
+          </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
               const content = convertMessageToMarkdown(message, false);
@@ -557,6 +608,48 @@ const ChatMessageActionsRow = React.memo(({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {/* 选择并复制：只读文本框，自动全选，可手动框选一部分 */}
+      {selectCopyOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setSelectCopyOpen(false)}
+        >
+          <div
+            className="bg-background flex max-h-[80vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border shadow-lg"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="border-b px-4 py-3 text-sm font-medium">
+              {t("chat_message.select_and_copy")}
+            </div>
+            <div className="min-h-0 flex-1 p-3">
+              <textarea
+                ref={selectCopyRef}
+                className="h-full min-h-[40vh] w-full resize-none rounded-md border bg-muted/20 p-3 text-sm outline-none"
+                readOnly
+                value={selectCopyText}
+              />
+            </div>
+            <div className="flex justify-end gap-2 border-t px-4 py-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                onClick={() => setSelectCopyOpen(false)}
+              >
+                {t("common:close")}
+              </Button>
+              <Button
+                size="sm"
+                type="button"
+                onClick={() => void handleCopy().then(() => setSelectCopyOpen(false))}
+              >
+                {t("chat_message.copy")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 });
@@ -969,6 +1062,7 @@ export const ChatMessage = React.memo(({
   onToolApproval,
   conversationCost,
   workspaceId,
+  onQuote,
 }: ChatMessageProps) => {
   const { t, i18n } = useTranslation("message");
   const isUser = message.role === "USER";
@@ -998,6 +1092,9 @@ export const ChatMessage = React.memo(({
   }, [segments]);
   const totalImages = imageOrdinalBySegment.size;
   const [imagesExpanded, setImagesExpanded] = React.useState(false);
+  // 右键菜单的位置：非空就渲染「引用」菜单。用自制 portal 而不是 Radix ContextMenu，
+  // 因为这条消息的根节点层级很深，再包一层包装组件容易把布局改坏。
+  const [quoteMenuAt, setQuoteMenuAt] = React.useState<{ x: number; y: number } | null>(null);
   // 助手消息是否套气泡：跟手机端同一个开关，未配置时默认开启
   const showAssistantBubble = !isUser && displaySetting?.showAssistantBubble !== false;
   const hasMessageContent = message.parts.some(hasRenderablePart);
@@ -1018,11 +1115,13 @@ export const ChatMessage = React.memo(({
   const hasThinkingOrTools = segments.some((segment) => segment.kind === "tools");
 
   // 生成中也显示操作行：等待首 token 时用户要能点编辑打断并改文本
-  const showActions = hasContentSegment
+  // 工具消息（局域网注入、后台结果）没有「复制/重新生成/导出/分支」的语义，
+  // 复制出来只有一行 [工具] lan_message，直接不显示操作条。
+  const showActions = message.role !== "tool" && (hasContentSegment
     ? isLastMessage
       ? !loading || hasMessageContent
       : hasMessageContent
-    : false;
+    : false);
   const citationUrlMap = React.useMemo(() => buildCitationUrlMap(message.parts), [message.parts]);
   const handleClickCitation = React.useCallback(
     (citationId: string) => {
@@ -1033,6 +1132,16 @@ export const ChatMessage = React.memo(({
     [citationUrlMap],
   );
 
+  // 右键菜单「复制」：只取正文文本，和快捷操作条上的复制保持一致
+  const handleCopyMessage = React.useCallback(async () => {
+    const text = message.parts
+      .filter((part) => part.type === "text")
+      .map((part) => (part as { text: string }).text)
+      .join("\n\n")
+      .trim();
+    if (text) await copyTextToClipboard(text);
+  }, [message.parts]);
+
   if (message.isContextCheckpoint) {
     return <ChatMessageContextCheckpoint message={message} onEdit={onEdit} onDelete={onDelete} />;
   }
@@ -1042,9 +1151,106 @@ export const ChatMessage = React.memo(({
       className="flex w-full flex-col gap-1"
       data-message-role={message.role.toLowerCase()}
       data-message-loading={loading || undefined}
+      onContextMenu={(event) => {
+        // 始终接管右键：菜单里有复制/删除等常用操作，即使没配引用能力也值得弹
+        event.preventDefault();
+        setQuoteMenuAt({ x: event.clientX, y: event.clientY });
+      }}
     >
+      {/* 右键菜单：一层透明遮罩负责「点别处关掉」，菜单本身贴在鼠标位置 */}
+      {quoteMenuAt && typeof document !== "undefined"
+        ? createPortal(
+            <>
+              <div
+                className="fixed inset-0 z-40"
+                onClick={() => setQuoteMenuAt(null)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setQuoteMenuAt(null);
+                }}
+              />
+              <div
+                className="bg-popover text-popover-foreground fixed z-50 min-w-32 rounded-md border p-1 shadow-md"
+                style={{ left: quoteMenuAt.x, top: quoteMenuAt.y }}
+              >
+                {onQuote ? (
+                  <button
+                    className="hover:bg-accent hover:text-accent-foreground w-full rounded-sm px-2 py-1.5 text-left text-sm"
+                    onClick={() => {
+                      onQuote(message);
+                      setQuoteMenuAt(null);
+                    }}
+                    type="button"
+                  >
+                    引用
+                  </button>
+                ) : null}
+                <button
+                  className="hover:bg-accent hover:text-accent-foreground w-full rounded-sm px-2 py-1.5 text-left text-sm"
+                  onClick={() => {
+                    void handleCopyMessage();
+                    setQuoteMenuAt(null);
+                  }}
+                  type="button"
+                >
+                  复制
+                </button>
+                {onEdit && isUser ? (
+                  <button
+                    className="hover:bg-accent hover:text-accent-foreground w-full rounded-sm px-2 py-1.5 text-left text-sm"
+                    onClick={() => {
+                      void onEdit(message);
+                      setQuoteMenuAt(null);
+                    }}
+                    type="button"
+                  >
+                    编辑
+                  </button>
+                ) : null}
+                {onRegenerate && !isUser ? (
+                  <button
+                    className="hover:bg-accent hover:text-accent-foreground w-full rounded-sm px-2 py-1.5 text-left text-sm"
+                    onClick={() => {
+                      void onRegenerate(message.id);
+                      setQuoteMenuAt(null);
+                    }}
+                    type="button"
+                  >
+                    重新生成
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button
+                    className="hover:bg-accent hover:text-accent-foreground w-full rounded-sm px-2 py-1.5 text-left text-sm"
+                    onClick={() => {
+                      void onDelete(message.id);
+                      setQuoteMenuAt(null);
+                    }}
+                    type="button"
+                  >
+                    删除
+                  </button>
+                ) : null}
+              </div>
+            </>,
+            document.body,
+          )
+        : null}
+
       <WorkspaceFileProvider workspaceId={workspaceId ?? null} files={editedFiles}>
         {segments.map((segment, index) => {
+          // 局域网消息：独立卡片，和手机端一致
+          if (segment.kind === "lan") {
+            return (
+              <div
+                className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}
+                key={"lan-" + index}
+              >
+                <LanMessageCard tool={segment.tool} />
+              </div>
+            );
+          }
+
           // 工具段：保持时间轴上的原始位置，只显示一行摘要（点开看该段详情）
           if (segment.kind === "tools") {
             // 只有工具、没有正文的助手消息（例如被插话打断）也要有头像和名字，
@@ -1141,6 +1347,20 @@ export const ChatMessage = React.memo(({
                   />
 
                 </div>
+
+                {/* 引用条挂在名字下方、正文上方，顺序与手机端一致 */}
+                {index === segments.findIndex((segment) => segment.kind === "text") && message.replyTo ? (
+                  <ReplyQuoteCard
+                    alignRight={isUser}
+                    onJump={() => {
+                      const anchor = document.getElementById(
+                        getConversationMessageAnchorId(message.replyTo!.messageId),
+                      );
+                      anchor?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    }}
+                    reply={message.replyTo}
+                  />
+                ) : null}
 
 
                 {segment.kind === "emoji" ? (

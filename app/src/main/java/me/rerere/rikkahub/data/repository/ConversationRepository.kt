@@ -55,6 +55,17 @@ class ConversationRepository(
     }
 
     /**
+     * 跨助手取最近更新的会话 id。
+     *
+     * 局域网消息注入时请求里可能没带 session，就用它落到「用户此刻最可能在看的那个窗口」。
+     * 只查轻量投影，不反序列化消息节点。
+     */
+    suspend fun getLatestConversationId(): Uuid? =
+        conversationDAO.getRecentTitlesAnyAssistant(1)
+            .firstOrNull()
+            ?.let { runCatching { Uuid.parse(it.id) }.getOrNull() }
+
+    /**
      * 轻量版：只取 id/title/update_at，不加载消息节点（Recent Chats 注入只要这两个字段，
      * 完整反序列化 10 个会话的全部消息是纯浪费）。
      */

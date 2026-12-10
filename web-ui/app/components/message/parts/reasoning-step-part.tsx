@@ -46,13 +46,19 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
   const [expandState, setExpandState] = React.useState<ReasoningCardState>(
     ReasoningCardState.Collapsed,
   );
+  // 记录「本轮生成中用户主动收起过思考块」。
+  // 生成期间每个 chunk 都会让下面的 effect 重跑，若不加这个标记，
+  // 用户刚收起的内容会被自动升回 Preview，看起来像「收不干净」。
+  const userCollapsedRef = React.useRef(false);
   const contentRef = React.useRef<HTMLDivElement>(null);
   const thinkingTitle = React.useMemo(() => extractThinkingTitle(reasoning.reasoning), [reasoning.reasoning]);
   const showThinkingTitle = loading && thinkingTitle != null;
 
   React.useEffect(() => {
     if (loading) {
-      if (displaySetting?.showThinkingContent) {
+      // 只有用户没主动收起时才自动展开成预览；用户收起后必须保持真正的折叠，
+      // 否则收起动作会被下一个 chunk 抹掉。
+      if (displaySetting?.showThinkingContent && !userCollapsedRef.current) {
         setExpandState((state) =>
           state === ReasoningCardState.Collapsed ? ReasoningCardState.Preview : state,
         );
@@ -74,12 +80,16 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
     }
   }, [loading, expandState, reasoning.reasoning]);
 
-  const onExpandedChange = (nextExpanded: boolean) => {
-    if (loading) {
-      setExpandState(nextExpanded ? ReasoningCardState.Expanded : ReasoningCardState.Preview);
-      return;
-    }
+  // 生成结束后清掉「主动收起」标记，让下一轮生成恢复自动预览
+  React.useEffect(() => {
+    if (!loading) userCollapsedRef.current = false;
+  }, [loading]);
 
+  const onExpandedChange = (nextExpanded: boolean) => {
+    // 生成中收起也要真正卸载内容。
+    // 原来 loading 时只降到 Preview，会留下 96px 高的滚动预览，
+    // 于是「收起来」之后底部还在继续渲染新到的思考文本 —— 表现为收不干净。
+    userCollapsedRef.current = loading && !nextExpanded;
     setExpandState(nextExpanded ? ReasoningCardState.Expanded : ReasoningCardState.Collapsed);
   };
 
@@ -101,6 +111,47 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
 
   const preview = expandState === ReasoningCardState.Preview;
 
+  // 折叠态的一行预览（与手机端同款）：首行停 2 秒，之后每 0.5 秒推进一行，
+  // 思考结束回到第一行。行数用 ref 拿最新值，定时器不能因行数变化重启，
+  // 否则每新增一行都会把下标打回 0，看起来永远停在第一行。
+  const previewLines = React.useMemo(
+    () =>
+      reasoning.reasoning
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    [reasoning.reasoning],
+  );
+  const previewLinesRef = React.useRef(previewLines);
+  previewLinesRef.current = previewLines;
+  const [previewIndex, setPreviewIndex] = React.useState(0);
+
+  React.useEffect(() => {
+    setPreviewIndex(0);
+    if (!loading || previewLinesRef.current.length <= 1) return;
+    let index = 0;
+    const firstTimer = window.setTimeout(() => {
+      index = (index + 1) % previewLinesRef.current.length;
+      setPreviewIndex(index);
+    }, 2000);
+    const stepTimer = window.setInterval(() => {
+      index = (index + 1) % previewLinesRef.current.length;
+      setPreviewIndex(index);
+    }, 500);
+    return () => {
+      window.clearTimeout(firstTimer);
+      window.clearInterval(stepTimer);
+    };
+  }, [loading]);
+
+  const contentVisible = expandState !== ReasoningCardState.Collapsed;
+  const previewLine = previewLines.length > 0 ? previewLines[previewIndex % previewLines.length] : "";
+  const titleText = showThinkingTitle
+    ? thinkingTitle
+    : duration !== null
+      ? t("message_parts.thinking_seconds", { seconds: Math.round(duration) })
+      : t("message_parts.deep_thinking");
+
   return (
     <div data-part="reasoning" data-reasoning-loading={loading || undefined}>
       <ControlledChainOfThoughtStep
@@ -117,13 +168,13 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
           )
         }
         label={
-          <span className="text-foreground text-xs font-medium">
-            {showThinkingTitle
-              ? thinkingTitle
-              : duration !== null
-                // 整数秒：小数位每秒都在变，看起来抖
-        ? t("message_parts.thinking_seconds", { seconds: Math.round(duration) })
-                : t("message_parts.deep_thinking")}
+          <span className="flex min-w-0 flex-col">
+            {/* 整数秒：小数位每秒都在变，看起来抖 */}
+            <span className="text-foreground text-xs font-medium">{titleText}</span>
+            {/* 折叠时补一行预览，不再是一片空白 */}
+            {!contentVisible && previewLine ? (
+              <span className="text-muted-foreground/70 truncate text-[11px]">{previewLine}</span>
+            ) : null}
           </span>
         }
         extra={
@@ -131,7 +182,7 @@ export function ReasoningStepPart({ reasoning, collapsedAdaptiveWidth = false, i
             ? <span className="text-muted-foreground text-xs">{Math.round(duration)}s</span>
             : undefined
         }
-        contentVisible={expandState !== ReasoningCardState.Collapsed}
+        contentVisible={contentVisible}
       >
         <div
           ref={contentRef}

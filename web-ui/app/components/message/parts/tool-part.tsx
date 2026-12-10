@@ -552,6 +552,16 @@ export function ToolPart({
   const canOpenDrawer = isPending || isExecuted;
   const Icon = getToolIcon(tool.toolName, getStringField(args, "action"));
 
+  // 原位预览（与手机端同款）：输入参数和输出结果各压到几行直接显示，
+  // 完整内容仍然点这一行开浮窗，不用为了看一眼参数先点开弹窗。
+  const inputPreview = React.useMemo(() => toJsonString(args), [args]);
+  const outputPreview = React.useMemo(() => {
+    if (!isExecuted) return "";
+    const raw = outputText.trim();
+    if (!raw) return "";
+    return raw.length > 600 ? raw.slice(0, 600) + " …" : raw;
+  }, [isExecuted, outputText]);
+
   const handleApprove = async (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (!onToolApproval) return;
@@ -602,7 +612,24 @@ export function ToolPart({
         }
         onClick={canOpenDrawer ? () => setDrawerOpen(true) : undefined}
       >
-        {hasExtraContent && (
+        <div className="space-y-2">
+          <div>
+            <div className="mb-1 text-muted-foreground text-xs">
+              {t("tool_part.parameters")}
+            </div>
+            <pre className="max-h-20 overflow-hidden rounded-md border bg-muted/30 p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-all">
+              {inputPreview}
+            </pre>
+          </div>
+          {outputPreview ? (
+            <div>
+              <div className="mb-1 text-muted-foreground text-xs">{t("tool_part.result")}</div>
+              <pre className="max-h-24 overflow-hidden rounded-md border bg-muted/30 p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-all">
+                {outputPreview}
+              </pre>
+            </div>
+          ) : null}
+          {hasExtraContent && (
           <div className="space-y-1">
             {tool.toolName === TOOL_NAMES.SEARCH_WEB && getStringField(outputContent, "answer") && (
               <div className="line-clamp-3 text-muted-foreground text-xs">
@@ -674,22 +701,26 @@ export function ToolPart({
             )}
           </div>
         )}
+        </div>
       </ControlledChainOfThoughtStep>
 
-      <Drawer
-        direction={isMobile ? "bottom" : "right"}
-        open={drawerOpen}
-        onOpenChange={setDrawerOpen}
-      >
-        <DrawerContent>
-          <DrawerHeader>
-            <DrawerTitle>{title}</DrawerTitle>
-            <DrawerDescription>
-              {t("tool_part.tool_name_label", { toolName: tool.toolName })}
-            </DrawerDescription>
-          </DrawerHeader>
-
-          <div className="flex-1 min-h-0 space-y-4 overflow-y-auto px-4 pb-6">
+      {/* 中央浮窗：输入与结果都在里面，点浮窗外任意位置关闭（不再挤在侧边抽屉） */}
+      {drawerOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setDrawerOpen(false)}
+        >
+          <div
+            className="bg-background flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border shadow-lg"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="border-b px-4 py-3">
+              <div className="text-sm font-medium">{title}</div>
+              <div className="text-muted-foreground text-xs">
+                {t("tool_part.tool_name_label", { toolName: tool.toolName })}
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 space-y-4 overflow-y-auto px-4 py-3">
             {tool.toolName === TOOL_NAMES.SEARCH_WEB && isExecuted ? (
               <SearchWebPreview args={args} content={outputContent} />
             ) : tool.toolName === TOOL_NAMES.SCRAPE_WEB && isExecuted ? (
@@ -729,9 +760,15 @@ export function ToolPart({
                 )}
               </div>
             )}
+            </div>
+            <div className="border-t px-4 py-2 text-right">
+              <Button size="sm" variant="ghost" type="button" onClick={() => setDrawerOpen(false)}>
+                {t("common:close")}
+              </Button>
+            </div>
           </div>
-        </DrawerContent>
-      </Drawer>
+        </div>
+      ) : null}
     </>
   );
 }

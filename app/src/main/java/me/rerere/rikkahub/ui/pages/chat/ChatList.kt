@@ -122,6 +122,7 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.st.runtime.TavernRuntimeManager
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.SwipeToQuoteBox
 import me.rerere.rikkahub.ui.components.richtext.WebViewPresence
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.hooks.ImeLazyListAutoScroller
@@ -155,6 +156,8 @@ fun ChatList(
     onDismissError: (Uuid) -> Unit = {},
     onClearAllErrors: () -> Unit = {},
     onRegenerate: (UIMessage) -> Unit = {},
+    /** 长按菜单选「引用」：交给页面把引用塞进输入框 */
+    onQuoteMessage: (UIMessage, Int?) -> Unit = { _, _ -> },
     onImpersonate: ((UIMessage) -> Unit)? = null,
     onEdit: (UIMessage) -> Unit = {},
     onForkMessage: (UIMessage) -> Unit = {},
@@ -211,6 +214,7 @@ fun ChatList(
                 onDismissError = onDismissError,
                 onClearAllErrors = onClearAllErrors,
                 onRegenerate = onRegenerate,
+                onQuoteMessage = onQuoteMessage,
                 onImpersonate = onImpersonate,
                 onEdit = onEdit,
                 onForkMessage = onForkMessage,
@@ -281,6 +285,7 @@ private fun ChatListNormal(
     onDismissError: (Uuid) -> Unit,
     onClearAllErrors: () -> Unit,
     onRegenerate: (UIMessage) -> Unit,
+    onQuoteMessage: (UIMessage, Int?) -> Unit,
     onImpersonate: ((UIMessage) -> Unit)? = null,
     onEdit: (UIMessage) -> Unit,
     onForkMessage: (UIMessage) -> Unit,
@@ -436,6 +441,11 @@ private fun ChatListNormal(
         conversation.messageNodes.drop(hiddenPrefixCount)
     } else {
         conversation.messageNodes
+    // 记忆注入块是给模型看的 system 消息，不进聊天界面
+    }.filterNot { it.currentMessage.isMemoryNote }
+    // 过滤后下标和 conversation.messageNodes 不再一一对应，深度/「最后一条」按消息 id 反查
+    val indexById = remember(conversation.messageNodes) {
+        conversation.messageNodes.withIndex().associate { it.value.id to it.index }
     }
 
     Box(
@@ -502,7 +512,7 @@ private fun ChatListNormal(
                 items = visibleNodes,
                 key = { index, item -> item.id },
             ) { visibleIndex, node ->
-                val index = hiddenPrefixCount + visibleIndex
+                val index = indexById[node.id] ?: (hiddenPrefixCount + visibleIndex)
                 // 选择处理：单点模式逐条切换；区间模式先定锚点，再点另一端选中整段
                 val handleSelect = {
                     lastTouchedIndex = visibleIndex
@@ -532,8 +542,7 @@ private fun ChatListNormal(
                         enabled = selecting,
                     ) {
                         Box {
-                            ChatMessage(
-                                node = node,
+                            ChatMessage(                                node = node,
                                 model = node.currentMessage.modelId?.let(modelById::get)
                                     ?: node.currentMessage.snapshotModel(),
                                 assistant = assistant,
@@ -544,6 +553,15 @@ private fun ChatListNormal(
                                 conversationCost = cumulativeCostByNode[node.id],
                                 onRegenerate = {
                                     onRegenerate(node.currentMessage)
+                                },
+                                onQuoteMessage = onQuoteMessage,
+                                onJumpToMessage = { targetId ->
+                                    // 引用条点击：按消息 id 找回它在列表里的位置再滚过去
+                                    val targetIndex = conversation.messageNodes
+                                        .indexOfFirst { it.currentMessage.id == targetId }
+                                    if (targetIndex >= 0) {
+                                        state.requestScrollToItem(targetIndex)
+                                    }
                                 },
                                 onImpersonate = onImpersonate?.let { { it(node.currentMessage) } },
                                 onEdit = {
@@ -581,6 +599,8 @@ private fun ChatListNormal(
                                 // 每条消息带自己的楼层序号与 MVU 快照：
                                 // 状态栏按楼渲染，旧楼旧状态、新楼新状态
                                 renderCards = renderCards,
+                                // 多选模式下关掉左滑引用，让位给点选遮罩
+                                enableSwipeQuote = !selecting,
                             )
                             // 多选时整条消息可点选，避免误触里面正文与按钮
                             if (selecting) {

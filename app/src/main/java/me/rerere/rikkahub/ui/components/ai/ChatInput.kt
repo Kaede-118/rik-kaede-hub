@@ -94,6 +94,7 @@ import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ModelType
+import me.rerere.ai.ui.ReplyRef
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.asr.ASRStatus
 import com.composables.icons.lucide.ChevronDown
@@ -197,6 +198,9 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    /** 当前待发送的引用；非空时在输入框上方显示一条引用条 */
+    pendingReply: ReplyRef? = null,
+    onClearReply: () -> Unit = {},
 ) {
     val toaster = LocalToaster.current
     val skillManager: SkillManager = koinInject()
@@ -435,6 +439,37 @@ fun ChatInput(
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
+                    // 待发送的引用：显示「引用谁 + 摘要」，旁边一个叉取消。
+                    // 放在媒体预览之后、正文输入之前，和聊天软件的引用条位置一致。
+                    if (pendingReply != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "引用",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (pendingReply.preview.isNotBlank()) {
+                                    Text(
+                                        text = pendingReply.preview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            TextButton(onClick = onClearReply) {
+                                Text("取消", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
                     if (state.messageContent.isNotEmpty()) {
                         MediaFileInputRow(state = state)
                     }

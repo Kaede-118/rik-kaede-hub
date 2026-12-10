@@ -3,6 +3,10 @@ package me.rerere.rikkahub.data.ai.tasks
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -144,6 +148,57 @@ class BackgroundTaskManager(
             signal.await()
             true
         } ?: false
+    }
+
+    /** 用户「插话」信号：发新消息时唤醒正在等的 bg_wait（任务本身不取消） */
+    private val userMessageSignal = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /** bg_wait 的三种结局：完成 / 超时 / 被用户插话打断 */
+    sealed interface WaitOutcome {
+        data object Finished : WaitOutcome
+        data object TimedOut : WaitOutcome
+        data object InterruptedByUser : WaitOutcome
+    }
+
+    /**
+     * 用户发了新消息：唤醒所有正在 bg_wait 的等待点。
+     *
+     * 只结束「这次等待」，不取消后台任务、也不取消整轮；调用方拿到
+     * [WaitOutcome.InterruptedByUser] 后按中性结果返回，agent loop 继续处理新消息。
+     */
+    fun notifyUserMessage() {
+        userMessageSignal.tryEmit(Unit)
+    }
+
+    /**
+     * 等待任务结果，同时监听用户插话。
+     *
+     * 三选一先到先得：任务完成 → [WaitOutcome.Finished]；用户发消息 →
+     * [WaitOutcome.InterruptedByUser]；超时 → [WaitOutcome.TimedOut]。
+     */
+    suspend fun awaitOutcome(id: String, timeoutMs: Long): WaitOutcome {
+        val task = dao.get(id) ?: return WaitOutcome.Finished
+        if (task.status != BackgroundTaskStatus.RUNNING.name) return WaitOutcome.Finished
+        val signal = signals.getOrPut(id) { CompletableDeferred() }
+        return withTimeoutOrNull(timeoutMs.coerceIn(1_000L, 600_000L)) {
+            coroutineScope {
+                val finished = async {
+                    signal.await()
+                    WaitOutcome.Finished
+                }
+                val interrupted = async {
+                    userMessageSignal.first()
+                    WaitOutcome.InterruptedByUser
+                }
+                val outcome = select<WaitOutcome> {
+                    finished.onAwait { it }
+                    interrupted.onAwait { it }
+                }
+                finished.cancel()
+                interrupted.cancel()
+                outcome
+            }
+        } ?: WaitOutcome.TimedOut
     }
 
     /** 取消任务：shell 直接杀进程，AI 取消协程 */

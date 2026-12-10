@@ -26,6 +26,8 @@
     "previous_branch": "Previous branch",
     "next_branch": "Next branch",
     "more_actions": "More actions",
+    "select_and_copy": "Select and copy",
+    "share": "Share",
     "create_fork": "Create fork",
     "delete": "Delete",
     "export_markdown": "Export as Markdown",

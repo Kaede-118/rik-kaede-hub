@@ -12,6 +12,23 @@ export interface ModelSnapshot {
 }
 
 /**
+ * 引用：这条消息回复的是哪一条
+ * @see ai/src/main/java/me/rerere/ai/ui/Message.kt - ReplyRef
+ */
+export interface ReplyRef {
+  messageId: string;
+  /** 卡片上显示的摘要（写入时截断到 40 字） */
+  preview: string;
+  /**
+   * 被引用消息的角色。后端枚举序列化成大写（"USER" / "ASSISTANT"），
+   * 和 MessageDto.role 一样由后端转好，前端按字符串处理。
+   */
+  role: string;
+  /** 被引用消息在历史中的序号，仅作展示与调试用 */
+  seq?: number;
+}
+
+/**
  * UI Message
  * @see ai/src/main/java/me/rerere/ai/ui/Message.kt - UIMessage
  */
@@ -33,4 +50,6 @@ export interface UIMessage {
   stepCount?: number | null;
   translation?: string | null;
   isContextCheckpoint?: boolean;
+  /** 引用了哪条消息；null/undefined 表示普通消息 */
+  replyTo?: ReplyRef | null;
 }

@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.tools.LAN_MESSAGE_TOOL_NAME
 import me.rerere.rikkahub.utils.JsonInstant
 
 internal const val CHART_DISPLAY_TOOL_NAME = "chart_display"
@@ -35,6 +36,9 @@ sealed interface MessagePartBlock {
 
     /** 成功执行的 chart_display 工具调用, 在正文中以图表卡片展示 */
     data class ChartBlock(val tool: UIMessagePart.Tool, val index: Int) : MessagePartBlock
+
+    /** 局域网消息：独立卡片展示，不折叠进思考链 */
+    data class LanMessageBlock(val tool: UIMessagePart.Tool, val index: Int) : MessagePartBlock
 }
 
 /**
@@ -64,6 +68,11 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
                 if (part.isSuccessfulChartDisplay()) {
                     flushThinkingSteps()
                     result.add(MessagePartBlock.ChartBlock(part, index))
+                } else if (part.toolName == LAN_MESSAGE_TOOL_NAME) {
+                    // 局域网消息单独成块：它不是模型执行的工具，而是外面推进来的内容，
+                    // 折叠进思考链会被当成一次普通的工具调用，看不出是「别人发来的」
+                    flushThinkingSteps()
+                    result.add(MessagePartBlock.LanMessageBlock(part, index))
                 } else {
                     currentThinkingSteps.add(ThinkingStep.ToolStep(part))
                 }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 
+import { holdConversationScroll } from "~/components/extended/conversation";
 import { Card } from "~/components/ui/card";
 import { cn } from "~/lib/utils";
 
@@ -71,7 +72,11 @@ function ChainOfThought<T>({
             "text-primary hover:bg-muted/60 focus-visible:ring-ring/50 mb-1 flex items-center gap-2 rounded-md px-1 py-1 text-left text-sm outline-none focus-visible:ring-[3px]",
             shouldFillCollapseControlWidth ? "w-full" : "w-fit self-start",
           )}
-          onClick={() => setExpanded((prev) => !prev)}
+          onClick={() => {
+            // 展开会改变高度，先让滚动容器别自动贴底，内容才会朝下铺开
+            holdConversationScroll();
+            setExpanded((prev) => !prev);
+          }}
         >
           <span className="flex w-6 items-center justify-center">
             {expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -160,6 +165,8 @@ function ChainOfThoughtStepContent({
       return;
     }
     if (hasContent) {
+      // 展开/收起是用户主动行为，不该被「内容变高就贴底」的跟随逻辑带走
+      holdConversationScroll();
       onExpandedChange(!expanded);
     }
   };

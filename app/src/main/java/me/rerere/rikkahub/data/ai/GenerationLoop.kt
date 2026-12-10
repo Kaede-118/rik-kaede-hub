@@ -57,16 +57,18 @@ import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.ai.transformers.onGenerationFinish
 import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.PromptDebugCache
+import me.rerere.rikkahub.data.memory.MemoryNote
 import me.rerere.rikkahub.data.service.CacheKeepaliveScheduler
 import me.rerere.rikkahub.data.service.CacheKeepaliveStore
 import me.rerere.rikkahub.data.ai.debug.RequestSnapshotStore
+import me.rerere.rikkahub.data.ai.tools.LAN_MESSAGE_TOOL_NAME
+import me.rerere.rikkahub.utils.toQuotePreview
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
 import me.rerere.rikkahub.data.ai.tools.truncateForToolResult
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
-import me.rerere.rikkahub.data.ai.prompts.buildMemoryPatch
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.assembleContext
@@ -316,6 +318,9 @@ class GenerationLoop(
         val system = me.rerere.rikkahub.data.ai.prompts.SystemPromptAssembler.assemble(assemblerContext)
         val mainText = buildString {
             append(system)
+            // 引用能力说明：固定文本，放在系统提示里才能进前缀缓存
+            appendLine()
+            append(QUOTE_CAPABILITY_PROMPT)
             // 酒馆模式：工具的 systemPrompt 段全部不发，工具仍有 JSON schema 可用
             if (!tavernMode) {
                 // 只拼接真正有内容的工具说明。
@@ -856,6 +861,9 @@ class GenerationLoop(
 
             // ── 工具prompt（追加在 assembler 结果之后）──
             append(system)
+            // 引用能力说明固定在系统提示里（内容不随轮次变化，进前缀缓存）
+            appendLine()
+            append(QUOTE_CAPABILITY_PROMPT)
             // 酒馆模式：工具的 systemPrompt 段全部不发（工具仍有 JSON schema 可用）。
             // 必须与 buildCachedSystemPrompt 的同名处理保持一致——那处一直是带
             // tavernMode 判断的，这里此前漏了，导致走 fallback 路径时酒馆模式
@@ -936,7 +944,16 @@ class GenerationLoop(
             } else {
                 limitedChat
             }
-            val namedChat = requestChat.withMessageNames()
+            val windowIds = requestChat.map { it.id }.toSet()
+            // 注入型 TOOL 消息（局域网消息）前面没有 assistant 的 tool_call，
+            // OpenAI 兼容接口会把它当非法 tool 消息丢掉，模型完全看不到；
+            // 先并成一条普通用户文本再发（只改请求副本，本地消息与卡片不受影响）。
+            val injectAwareChat = requestChat.withInjectedToolText()
+            // 引用块里的「往前第 N 条」必须按模型实际看到的这份列表算：
+            // 传完整 messages 会把已被裁剪掉的工具步、瞬态内容也算进位置里，
+            // 模型照这个数字回头找就会差好几条。
+            val namedMessages = injectAwareChat.withMessageNames()
+            val namedChat = namedMessages.withQuoteBlocks(namedMessages)
             val anchor = conversationId?.let { UserContextAnchorCache.getOrCreate(it) }
             if (anchor != null) {
                 // 锚点消息全部还在窗口内才冻结；被截断/分支切换则重置（与截断同一事件失效）
@@ -953,13 +970,7 @@ class GenerationLoop(
                     // 一块都没留下时，版本记录也一并失效，下次回到「全量注入」
                     if (anchor.blocks.isEmpty()) {
                         anchor.injectedMemories.clear()
-                        anchor.injectedMemoryVersions.clear()
                     }
-                }
-                // 记忆不再注册（关记忆/酒馆关工具）时清掉旧记忆块，避免继续注入
-                if (memoryPrompt == null) {
-                    anchor.blocks.removeAll { it.tag == ANCHOR_TAG_MEMORY }
-                    anchor.injectedMemoryVersions.clear()
                 }
                 // 去重只看 userContext 块：最后一块可能是记忆块，不能拿它判断是否追加
                 if (userContext.isNotBlank() &&
@@ -974,48 +985,6 @@ class GenerationLoop(
                     while (anchor.blocks.count { it.tag != ANCHOR_TAG_MEMORY_RAG } > MAX_ANCHOR_BLOCKS) {
                         val victim = anchor.blocks.firstOrNull { it.tag != ANCHOR_TAG_MEMORY_RAG } ?: break
                         anchor.blocks.remove(victim)
-                    }
-                }
-                // 记忆块独立追加与上限：记忆被后台整理改写的频率远高于 userContext，
-                // 单独限 2 块，避免冻结的过时记忆块在上下文里越积越多
-                if (memoryPrompt != null) {
-                    val hasMemoryBlock = anchor.blocks.any { it.tag == ANCHOR_TAG_MEMORY }
-                    if (!hasMemoryBlock) {
-                        // 本窗首次注入：整份 <memory_system>，并记下各文件版本供后续算增量。
-                        // 同样放请求最末尾（afterMessageId = null）：钉在历史中段会把后面的
-                        // 全部排除在前缀缓存之外。
-                        anchor.blocks += UserContextAnchorCache.Block(
-                            memoryPrompt, null, ANCHOR_TAG_MEMORY
-                        )
-                        anchor.injectedMemoryVersions.clear()
-                        memories.filter { it.pinned }.forEach {
-                            anchor.injectedMemoryVersions[it.path] = it.version
-                        }
-                    } else {
-                        // 后续变化只追加「变了的文件」正文（一个文件一块），不再整份重发。
-                        // 整份重发约 23KB，等于把整段前缀重算一次。
-                        val currentVersions = memories.filter { it.pinned }.associate { it.path to it.version }
-                        val changed = memories.filter { file ->
-                            file.pinned && anchor.injectedMemoryVersions[file.path] != file.version
-                        }
-                        val removed = anchor.injectedMemoryVersions.keys.filter { it !in currentVersions }
-                        if (changed.isNotEmpty() || removed.isNotEmpty()) {
-                            val memoryBlockCount = anchor.blocks.count { it.tag == ANCHOR_TAG_MEMORY }
-                            // 到上限就停止追加（不删旧块：删历史中间等于剪断前缀）
-                            if (memoryBlockCount < MAX_MEMORY_ANCHOR_BLOCKS) {
-                                buildMemoryPatch(changed, removed)?.let { patch ->
-                                    // afterMessageId = null = 追加到请求最末尾。
-                                    // 钉在历史中段的话，从那块之后的所有消息都不在前缀里，
-                                    // 实测 pin 一个 314 字节的文件会让 14,336 token 重算；
-                                    // 放末尾则历史部分始终命中缓存，只有补丁本身的几百字节要算。
-                                    anchor.blocks += UserContextAnchorCache.Block(
-                                        patch, null, ANCHOR_TAG_MEMORY
-                                    )
-                                    changed.forEach { anchor.injectedMemoryVersions[it.path] = it.version }
-                                    removed.forEach { anchor.injectedMemoryVersions.remove(it) }
-                                }
-                            }
-                        }
                     }
                 }
                 // RAG 召回块：只追加到尾部（锚在最后一条消息），旧块原位冻结且永不删除。
@@ -1050,6 +1019,12 @@ class GenerationLoop(
                     if (block.afterMessageId == null) {
                         add(UIMessage.system(prompt = block.text))
                     }
+                }
+                // 记忆以 system 消息的形式随会话历史走：位置固定，前缀缓存才吃得到。
+                // 窗口里一条记忆块都没有时才兜底注入：临时会话、历史被截断到记忆块之前、
+                // 或酒馆模式重建上下文。
+                if (memoryPrompt != null && !MemoryNote.hasNoteInWindow(namedChat)) {
+                    add(UIMessage.system(prompt = memoryPrompt))
                 }
             } else {
                 addAll(namedChat)
@@ -1673,6 +1648,23 @@ private var _lastUserContext: String? = null
  */
 private const val MAX_ANCHOR_BLOCKS = 4
 
+/** 引用块里摘录的字数上限：够模型判断是哪条，又不至于把原文整段重发 */
+private const val QUOTE_PREVIEW_CHARS = 200
+
+/**
+ * 主动引用的用法说明。
+ *
+ * 固定文本，拼进系统提示（前缀区），第一次之后走缓存价；
+ * 之前放在请求尾部的 system-reminder 里，每轮都要重发且不进缓存，纯浪费。
+ */
+private const val QUOTE_CAPABILITY_PROMPT =
+    "To quote an earlier message, write [[quote:<first few characters of that message>]], " +
+        "copying 5-10 characters from its beginning exactly as they appear (e.g. [[quote:没看到引用呢]]). " +
+        "The positional form [[quote:-2]] also works but is less reliable. It renders as a quote card. " +
+        "Only use it when actually referring back to something specific, and never copy this " +
+        "syntax into ordinary prose. Quoted blocks in the context are annotations: never reproduce " +
+        "them, their brackets, or their content in your reply."
+
 private object UserContextAnchorCache {
     data class Block(val text: String, val afterMessageId: Uuid?, val tag: String? = null)
 
@@ -1680,13 +1672,6 @@ private object UserContextAnchorCache {
         val blocks: MutableList<Block> = mutableListOf(),
         // 已注入过的记忆键（路径@版本）：同一段记忆只注入一次，避免历史里出现重复副本
         val injectedMemories: MutableSet<String> = mutableSetOf(),
-        /**
-         * 上一次注入时每个记忆文件的版本（path -> 内容 hash）。
-         *
-         * 用来算增量：记忆被改动后只追加「变了的文件」正文，而不是整份 <memory_system>。
-         * 整份重追加会让整段前缀重算（实测 cached 从 97.6% 掉到 26.8%）。
-         */
-        val injectedMemoryVersions: MutableMap<String, String> = mutableMapOf(),
     )
 
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Anchor>()
@@ -1695,12 +1680,6 @@ private object UserContextAnchorCache {
         cache.apply { if (size >= 256) clear() }.getOrPut(conversationId.toString()) { Anchor() }
 }
 
-// 记忆锚点块标记与独立上限
-private const val ANCHOR_TAG_MEMORY = "memory"
-// 记忆锚点块上限。到顶后**停止追加**而不是删旧块：
-// 删历史中间的块等于在删除点剪断前缀，后面全部重算，比多几块更亏。
-// 换窗后自然收敛到最新版。
-private const val MAX_MEMORY_ANCHOR_BLOCKS = 8
 private const val ANCHOR_TAG_MEMORY_RAG = "memory_rag"
 // 召回块的字符总预算：到顶就不再注入，已有块一律不动（删块 = 前缀分叉，缓存失效）
 private const val MAX_RAG_ANCHOR_CHARS = 8000
@@ -1744,6 +1723,9 @@ private fun buildUserContext(
         }
         appendLine()
         appendLine("Use this context only if it is relevant to the current task; do not respond to it directly.")
+        appendLine()
+        // 引用块用 [引用的消息 …] / [/引用的消息] 硬包起来，模型能自己认出这是上下文，
+        // 不需要再加一句说明（那样每轮都多发一份 token，而且这里不进前缀缓存）。
         append("</system-reminder>")
     }
 
@@ -1813,6 +1795,71 @@ private fun List<UIMessage>.withMessageNames(): List<UIMessage> = map { message 
     }
 }
 
+
+
+/**
+ * 引用块（只作用于本次请求，不改本地消息）。
+ *
+ * 只在有人引用了某条消息时，把被引用内容截断成 [QUOTE_PREVIEW_CHARS] 字贴在回复正文前。
+ *
+ * 为什么不是「每条消息挂编号」：编号要为全部历史每轮付费（约 4 token × 条数），
+ * 而且模型会把 `[#a3f2c1]` 当正文照抄（实测发生过）；
+ * 摘要块只在引用那一次付费、内容就在眼前、也不会被误认为该输出的内容。
+ *
+ * 同时附上「上下文里往前第 N 条」，需要全文时可以顺着位置找回去。
+ * [allMessages] 必须是**模型实际收到的**那份列表（裁剪后的窗口），
+ * 传完整历史会让偏移偏大（中间被裁掉的工具步、瞬态内容也会被数进去）。
+ */
+/**
+ * 把「注入型」TOOL 消息并成普通用户文本。
+ *
+ * 局域网消息（lan_message）是独立插入的 TOOL 消息，前面没有 assistant 的 tool_call；
+ * OpenAI 兼容接口里这种孤立的 role=tool 会被丢掉或报错，模型完全看不到。
+ * 这里只处理这个消息的 parts 全是 lan_message、且不含 ToolResult 的情况，
+ * 正常工具结果（ToolResult 或带真实 tool_call 的 Tool）一律不动。
+ */
+private fun List<UIMessage>.withInjectedToolText(): List<UIMessage> = map { message ->
+    if (message.role != MessageRole.TOOL) return@map message
+    if (message.parts.any { it is UIMessagePart.ToolResult }) return@map message
+    val injected = message.parts.filterIsInstance<UIMessagePart.Tool>()
+        .filter { it.toolName == LAN_MESSAGE_TOOL_NAME }
+    if (injected.isEmpty()) return@map message
+    val text = injected
+        .flatMap { tool -> tool.output.filterIsInstance<UIMessagePart.Text>() }
+        .joinToString("\n\n") { it.text }
+        .trim()
+    if (text.isEmpty()) message
+    else message.copy(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(text)))
+}
+
+private fun List<UIMessage>.withQuoteBlocks(allMessages: List<UIMessage>): List<UIMessage> = map { message ->
+    if (message.role == MessageRole.SYSTEM || message.role == MessageRole.TOOL) return@map message
+    val ref = message.replyTo ?: return@map message
+
+    val target = allMessages.firstOrNull { it.id == ref.messageId }
+    val block = if (target == null) {
+        "[引用的消息 · 已不在当前上下文]\n"
+    } else {
+        val role = if (target.role == MessageRole.USER) "用户" else "助手"
+        // 上下文里的引用块也用同一套预览规则：压空白、剥 emoji，避免块里只剩一个贴纸占位符
+        val quoted = target.toText().toQuotePreview(QUOTE_PREVIEW_CHARS)
+        // 不写「往前第 N 条」：偏移按完整历史算会和模型实际看到的窗口不一致，
+        // 数字错了反而把模型带偏；摘要就在眼前，需要原文它自己会往回翻。
+        "[引用的消息 · " + role + "]\n" + quoted + "\n[/引用的消息]\n"
+    }
+
+    val textIndex = message.parts.indexOfFirst { it is UIMessagePart.Text }
+    if (textIndex >= 0) {
+        val part = message.parts[textIndex] as UIMessagePart.Text
+        message.copy(
+            parts = message.parts.toMutableList().also { list ->
+                list[textIndex] = part.copy(text = block + part.text)
+            }
+        )
+    } else {
+        message.copy(parts = listOf(UIMessagePart.Text(block)) + message.parts)
+    }
+}
 /**
  * 中转站兼容：拆分拼接的 JSON 对象参数。
  * 部分中转站对同一 tool name 返回相同 toolCallId，流式模式下参数被拼接成 {json1}{json2}。

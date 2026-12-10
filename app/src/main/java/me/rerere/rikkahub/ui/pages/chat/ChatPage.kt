@@ -50,6 +50,7 @@ import androidx.compose.material3.adaptive.currentWindowDpSize
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -639,6 +640,9 @@ private fun ChatPageContent(
                 val voiceState by vm.voiceSession.state.collectAsStateWithLifecycle()
                 ChatInput(
                     onStopVoiceMode = vm.voiceSession::stop,
+                    // 长按「引用」后这里显示引用条，发完由 VM 清空
+                    pendingReply = vm.pendingReply.collectAsState().value,
+                    onClearReply = vm::clearPendingReply,
                     state = inputState,
                     messageQueue = messageQueue,
                     onRemoveQueuedMessage = vm::removeQueuedMessage,
@@ -873,6 +877,7 @@ private fun ChatPageContent(
                 onDismissError = onDismissError,
                 onClearAllErrors = onClearAllErrors,
                 onRegenerate = { vm.regenerateAtMessage(it) },
+                onQuoteMessage = { message, partIndex -> vm.setPendingReply(message, partIndex) },
                 onImpersonate = { msg ->
                     inputState.setMessageText(msg.toText())
                 },

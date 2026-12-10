@@ -26,6 +26,8 @@
     "previous_branch": "上一分支",
     "next_branch": "下一分支",
     "more_actions": "更多操作",
+    "select_and_copy": "选择并复制",
+    "share": "分享",
     "create_fork": "创建分叉",
     "delete": "删除",
     "export_markdown": "导出为 Markdown",

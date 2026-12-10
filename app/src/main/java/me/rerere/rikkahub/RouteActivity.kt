@@ -61,7 +61,13 @@ import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import me.rerere.ui.toast.Toaster
 import me.rerere.ui.toast.rememberToasterState
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.data.inbox.InboxStore
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.service.ChatService
 import kotlinx.serialization.Serializable
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.DatabaseMigrationTracker
@@ -100,6 +106,7 @@ import me.rerere.rikkahub.ui.pages.couple.CoupleAnniversaryBookPage
 import me.rerere.rikkahub.ui.pages.couple.CoupleDiaryPage
 import me.rerere.rikkahub.ui.pages.couple.CoupleMomentsPage
 import me.rerere.rikkahub.ui.pages.couple.CoupleSpacePage
+import me.rerere.rikkahub.ui.pages.inbox.InboxPage
 import me.rerere.rikkahub.ui.pages.life.LifeHubPage
 import me.rerere.rikkahub.ui.pages.voice.VideoCallPage
 import me.rerere.rikkahub.ui.pages.voice.VoiceCallPage
@@ -201,6 +208,9 @@ class RouteActivity : ComponentActivity() {
     private val okHttpClient by inject<OkHttpClient>()
     private val settingsStore by inject<SettingsStore>()
     private val mediaCreationRepository by inject<MediaCreationRepository>()
+    /** 文件中转站：落盘后往这个会话注入路径 */
+    private val conversationRepository by inject<ConversationRepository>()
+    private val chatService by inject<ChatService>()
     private var navStack: MutableList<NavKey>? = null
     private val pendingIntents = ArrayDeque<Intent>()
 
@@ -292,10 +302,24 @@ class RouteActivity : ComponentActivity() {
                 pluginId = intent.getStringExtra(EXTRA_MINI_APP_PLUGIN_ID).orEmpty(),
                 miniAppId = intent.getStringExtra(EXTRA_MINI_APP_ID).orEmpty(),
             )
-            Intent.ACTION_SEND -> Screen.ShareHandler(
-                text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
-                streamUri = intent.getStringExtra(Intent.EXTRA_STREAM),
-            )
+            Intent.ACTION_SEND -> {
+                val stream: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                if (stream != null) {
+                    // 带文件的分享走中转站：落盘 + 注入一行路径，文件与正文都不进上下文
+                    handleIncomingFile(stream)
+                    null
+                } else {
+                    Screen.ShareHandler(
+                        text = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty(),
+                        streamUri = null,
+                    )
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                    ?.forEach { handleIncomingFile(it) }
+                null
+            }
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString().orEmpty(),
             )
@@ -306,6 +330,31 @@ class RouteActivity : ComponentActivity() {
             backStack.add(destination)
         }
     }
+
+    /**
+     * 分享进来的文件：保存到中转站目录，再往最近会话注入一行「名字 + 大小 + 路径」。
+     *
+     * 注入用 expect=none，只入库、不触发回复；模型需要时自己按路径读。
+     */
+    private fun handleIncomingFile(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val file = InboxStore.save(this@RouteActivity, uri, queryDisplayName(uri)) ?: return@launch
+            val conversationId = conversationRepository.getLatestConversationId() ?: return@launch
+            chatService.injectLanMessage(
+                conversationId = conversationId,
+                from = "share",
+                text = InboxStore.describe(file),
+                expect = "none",
+            )
+        }
+    }
+
+    /** 从 content URI 取原始文件名（截图通常是 image.png / Screenshot_xxx.png） */
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
 
     // 快捷方式没有指定会话，打开一个空会话
     private fun openNewMediaCreation(backStack: MutableList<NavKey>) {
@@ -870,6 +919,10 @@ class RouteActivity : ComponentActivity() {
                                 LifeHubPage()
                             }
 
+                            entry<Screen.Inbox> {
+                                InboxPage(onBack = { backStack.removeLastOrNull() })
+                            }
+
                             entry<Screen.VoiceCall> { key ->
                                 VoiceCallPage(conversationId = Uuid.parse(key.conversationId), onBack = { backStack.removeLastOrNull() })
                             }
@@ -1268,6 +1321,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object LifeHub : Screen
+
+    @Serializable
+    data object Inbox : Screen
 
     @Serializable
     data class VoiceCall(val conversationId: String) : Screen

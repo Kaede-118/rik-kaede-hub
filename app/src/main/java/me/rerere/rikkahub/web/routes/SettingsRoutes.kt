@@ -10,6 +10,10 @@ import io.ktor.server.sse.heartbeat
 import io.ktor.server.sse.sse
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.ModelType
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import me.rerere.rikkahub.data.datastore.DisplaySetting
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.utils.JsonInstant
@@ -197,6 +201,52 @@ fun Route.settingsRoutes(
             call.respond(HttpStatusCode.OK, mapOf("status" to "ok"))
         }
 
+        // 电脑通道（pc_* 工具）配置的部分更新。
+        //
+        // 存在的意义：手机端本来要手抄电脑的局域网 IP 和口令，
+        // 而电脑此刻正连着手机的 WebUI，完全可以反过来把配置推下来。
+        // 字段为空表示保持原值，所以只推 baseUrl + token 也不会动开关之外的东西。
+        post("/pc-channel") {
+            val request = call.receive<UpdatePcChannelRequest>()
+            settingsStore.update { settings ->
+                val current = settings.pcChannelSetting
+                settings.copy(
+                    pcChannelSetting = current.copy(
+                        enabled = request.enabled ?: current.enabled,
+                        baseUrl = request.baseUrl?.trim()?.takeIf { it.isNotEmpty() } ?: current.baseUrl,
+                        token = request.token?.trim()?.takeIf { it.isNotEmpty() } ?: current.token,
+                    )
+                )
+            }
+            call.respond(HttpStatusCode.OK, mapOf("status" to "ok"))
+        }
+
+        // 显示设置的部分更新：请求体只带要改的字段，其余保持不变。
+        //
+        // 用 JsonObject 合并而不是给 DisplaySetting 定义一份镜像 DTO：
+        // 手机端以后每加一个显示选项，Web 层都不用跟着改，前端直接传字段名即可。
+        post("/display") {
+            val payload = call.receive<JsonObject>()
+            if (payload.isEmpty()) {
+                throw BadRequestException("display setting payload is empty")
+            }
+
+            settingsStore.update { settings ->
+                val current = JsonInstant.encodeToJsonElement(
+                    DisplaySetting.serializer(),
+                    settings.displaySetting,
+                ).jsonObject
+                val merged = JsonObject(current + payload)
+                settings.copy(
+                    displaySetting = JsonInstant.decodeFromJsonElement(
+                        DisplaySetting.serializer(),
+                        merged,
+                    )
+                )
+            }
+            call.respond(HttpStatusCode.OK, mapOf("status" to "ok"))
+        }
+
         sse("/stream") {
             heartbeat {
                 period = 15.seconds
@@ -209,6 +259,14 @@ fun Route.settingsRoutes(
         }
     }
 }
+
+/** 电脑通道配置的部分更新；为 null 的字段保持原值 */
+@Serializable
+data class UpdatePcChannelRequest(
+    val enabled: Boolean? = null,
+    val baseUrl: String? = null,
+    val token: String? = null,
+)
 
 private fun parseBuiltInTool(tool: String): BuiltInTools {
     return when (tool.trim().lowercase(Locale.ROOT)) {

@@ -7,7 +7,9 @@ import {
   ScrollRestoration,
 } from "react-router";
 
+import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { reportClientError } from "~/lib/client-log";
 import type { Route } from "./+types/root";
 import { useSettingsSubscription } from "~/stores";
 import "./app.css";
@@ -42,6 +44,21 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 function AppContent() {
   useSettingsSubscription();
+  // 全局兜底：未捕获异常与 Promise 拒绝也上报，否则白屏时后端什么线索都没有
+  useEffect(() => {
+    const onError = (event: ErrorEvent) => {
+      reportClientError("window-error", event.error ?? event.message);
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      reportClientError("unhandled-rejection", event.reason);
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+    };
+  }, []);
   return (
     <ThemeProvider defaultTheme="system">
       <Outlet />
@@ -76,6 +93,10 @@ export function HydrateFallback() {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  // 渲染崩溃也上报：这就是用户看到的「白色 Oops」最常见的来源
+  useEffect(() => {
+    reportClientError("route-error", error);
+  }, [error]);
   let message = "Oops!";
   let details = "An unexpected error occurred.";
   let stack: string | undefined;

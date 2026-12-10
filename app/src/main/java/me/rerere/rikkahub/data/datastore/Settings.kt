@@ -447,6 +447,13 @@ data class DisplaySetting(
     // 关掉时助手消息是平铺的，和用户消息在视觉上区分度低；开着更像
     // 常见的聊天软件，一眼能看出哪句是谁说的。对多数人是更好的默认。
     val showAssistantBubble: Boolean = true,
+    /**
+     * 三列式气泡布局：头像 | 气泡 | 头像。
+     *
+     * 开启后气泡被夹在中间的列里，不会横向侵入对方头像所在的区域；
+     * 默认关闭，保持原来的贴边排版。
+     */
+    val threeColumnBubble: Boolean = false,
     // 气泡不透明度 90%：全不透明时大段文字贴在一起有点闷，
     // 稍微透一点背景能在视觉上分层，同时完全不影响可读性。
     val bubbleOpacity: Float = 0.9f,

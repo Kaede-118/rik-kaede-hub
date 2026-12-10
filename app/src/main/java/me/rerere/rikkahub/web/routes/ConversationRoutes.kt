@@ -383,7 +383,7 @@ fun Route.conversationRoutes(
 
             chatService.initializeConversation(uuid)
             if (folderId != null) chatService.updateDraftConversationFolder(uuid, folderId)
-            chatService.sendMessage(uuid, request.parts, answer = true)
+            chatService.sendMessage(uuid, request.parts, answer = true, replyTo = request.replyTo)
 
             call.respond(HttpStatusCode.Accepted, mapOf("status" to "accepted"))
         }

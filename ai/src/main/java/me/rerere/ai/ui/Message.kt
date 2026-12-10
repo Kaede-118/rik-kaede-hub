@@ -13,6 +13,31 @@ import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
+/**
+ * 一条消息对另一条消息的引用（SNS 式的「引用回复」）。
+ *
+ * 只存「指向谁 + 一小段摘要 + 序号」，正文永远不复制：
+ * 请求组装时用 [seq] 让模型去上下文里定位，避免重复计费。
+ */
+@Serializable
+data class ReplyRef(
+    /** 被引用消息的 id，界面跳转和去重都靠它 */
+    val messageId: Uuid,
+    /** 卡片上显示的摘要，写入时截断到 40 字 */
+    val preview: String = "",
+    /** 被引用消息的角色，界面据此显示「引用 Chia」还是「引用你」 */
+    val role: MessageRole = MessageRole.USER,
+    /** 被引用消息在完整历史里的绝对序号（从 1 开始），请求里的 [#N] 与它对齐 */
+    val seq: Int = 0,
+    /**
+     * 被引用的是该消息里的第几个正文 part（从 0 开始）。
+     *
+     * null = 整条消息（老数据 / 旧写法），取第一段正文即可；
+     * 一轮里有「正文—工具—正文」多段时，靠它唯一定位到某一段。
+     */
+    val partIndex: Int? = null,
+)
+
 // 公共消息抽象, 具体的Provider实现会转换为API接口需要的DTO
 @Serializable
 data class UIMessage(
@@ -51,6 +76,13 @@ data class UIMessage(
     val mvuData: String? = null,
     // 压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,
+    /**
+     * 记忆注入块：记忆被后台整理改写后写进历史的一条 system 消息。
+     *
+     * 它跟着会话历史走，位置固定，能吃到前缀缓存；界面上不显示，也不算「对话内容」，
+     * 导出/消息列表按这个标记跳过。
+     */
+    val isMemoryNote: Boolean = false,
     // 请求期间生成的内部消息；该标记仅在内存中使用
     @Transient
     val isSynthetic: Boolean = false,
@@ -61,7 +93,22 @@ data class UIMessage(
      * 工具 part 也会被记一个首次出现时间，但折叠行只显示正文段的时间。
      */
     val partTimestamps: List<Long> = emptyList(),
+    /**
+     * 这条消息引用了哪条消息；null 表示普通消息。
+     *
+     * 旧数据没有这个字段，默认 null，不需要数据库迁移。
+     */
+    val replyTo: ReplyRef? = null,
 ) {
+    /**
+     * 消息的短标签：id 前 6 位十六进制。
+     *
+     * 请求里的 `[#a3f2c1]` 和引用标记都用它，模型靠精确匹配定位；
+     * AI 自己输出 `[[quote:a3f2c1]]` 时也用它回指某条消息。
+     */
+    val shortTag: String
+        get() = id.toString().replace("-", "").take(6)
+
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
             when (part) {
@@ -75,6 +122,11 @@ data class UIMessage(
     fun toText() = parts.joinToString(separator = "\n") { part ->
         when (part) {
             is UIMessagePart.Text -> part.text
+            // 工具消息（局域网注入、后台任务结果）的正文在 output 里，
+            // 不取出来引用卡片就是一片空白，模型也只剩一个空摘要。
+            is UIMessagePart.Tool -> part.output
+                .filterIsInstance<UIMessagePart.Text>()
+                .joinToString("\n") { it.text }
             else -> ""
         }
     }
@@ -411,7 +463,7 @@ fun List<UIMessage>.migrateToolMessages(): List<UIMessage> {
         // If this is a TOOL role message, merge its results into previous ASSISTANT message
         if (message.role == MessageRole.TOOL) {
             val toolResults = message.parts.filterIsInstance<UIMessagePart.ToolResult>()
-            if (result.isNotEmpty() && result.last().role == MessageRole.ASSISTANT) {
+            if (toolResults.isNotEmpty() && result.isNotEmpty() && result.last().role == MessageRole.ASSISTANT) {
                 // Find the last ASSISTANT message and update its Tool parts with results
                 val lastAssistant = result.removeAt(result.lastIndex)
                 val updatedParts = lastAssistant.parts.map { part ->
@@ -459,8 +511,28 @@ fun List<UIMessage>.migrateToolMessages(): List<UIMessage> {
                     }
                 }
                 result.add(lastAssistant.copy(parts = updatedParts.toSortedMessageParts()))
+            } else {
+                // 孤立 TOOL 消息（例如 POST /api/messages/lan 注入的那条）：
+                // 没有可合并的工具结果，原来的实现直接跳过，模型就永远看不到它。
+                // 这里转成一条 USER 文本送进上下文，只影响请求组装，不动本地消息（UI 仍显示卡片）。
+                val injectedText = message.parts.joinToString("\n\n") { part ->
+                    when (part) {
+                        is UIMessagePart.Tool -> part.output
+                            .filterIsInstance<UIMessagePart.Text>()
+                            .joinToString("\n") { it.text }
+                        is UIMessagePart.Text -> part.text
+                        else -> ""
+                    }
+                }.trim()
+                if (injectedText.isNotEmpty()) {
+                    result.add(
+                        message.copy(
+                            role = MessageRole.USER,
+                            parts = listOf(UIMessagePart.Text(injectedText)),
+                        )
+                    )
+                }
             }
-            // Skip the TOOL message (don't add it to result)
             i++
             continue
         }

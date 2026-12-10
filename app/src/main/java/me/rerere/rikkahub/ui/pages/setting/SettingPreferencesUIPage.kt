@@ -226,6 +226,16 @@ internal fun SettingPreferencesUIContent(vm: SettingVM, contentPadding: PaddingV
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_show_assistant_bubble_title)) },
                     )
+                    // 三列式气泡：气泡被夹在左右两列头像之间，不横跨到对方头像下方。
+                    // 默认关闭，和原来的贴边排版并存，方便对比观感。
+                    switchItem(
+                        checked = displaySetting.threeColumnBubble,
+                        onCheckedChange = {
+                            updateDisplaySetting(displaySetting.copy(threeColumnBubble = it))
+                        },
+                        supportingContent = { Text("气泡夹在左右头像之间，不再横向侵入头像区域") },
+                        headlineContent = { Text("三列式气泡") },
+                    )
                     formItem(
                         headlineContent = { Text(stringResource(R.string.setting_display_page_bubble_opacity_title)) },
                         trailingContent = { CardGroupValue("${(displaySetting.bubbleOpacity * 100).roundToInt()}%") },

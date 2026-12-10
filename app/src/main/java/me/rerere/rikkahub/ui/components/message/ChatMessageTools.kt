@@ -1,7 +1,14 @@
 package me.rerere.rikkahub.ui.components.message
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -225,6 +232,10 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     assistant: Assistant? = null,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
+    /** 本条消息是否还在生成（用来判断「本轮是否已结束」） */
+    generationActive: Boolean = false,
+    /** 下一步是否已经开始（下一个工具或正文出现），到了就允许折叠 */
+    nextStepStarted: Boolean = false,
 ) {
     val isAskUser = tool.toolName == ToolNames.ASK_USER
 
@@ -259,6 +270,25 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(true) }
+    // 折叠时机：跑完后保持展开，至少 2 秒；等「下一步已经开始」或「本轮已结束」再折，
+    // 让他趁模型生成的间隙看清输入和输出。用户插话 / 手动停止（generationActive=false）也折。
+    var inlineVisible by remember { mutableStateOf(loading) }
+    var completedAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(loading) {
+        if (loading) {
+            inlineVisible = true
+            completedAt = 0L
+        } else if (completedAt == 0L) {
+            completedAt = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(generationActive, nextStepStarted, loading) {
+        if (loading) return@LaunchedEffect
+        val done = if (completedAt == 0L) System.currentTimeMillis() else completedAt
+        val remain = 2_000L - (System.currentTimeMillis() - done)
+        if (remain > 0) delay(remain)
+        if (nextStepStarted || !generationActive) inlineVisible = false
+    }
     val eventBus: AppEventBus = koinInject()
     val scope = rememberCoroutineScope()
     val isPending = tool.approvalState is ToolApprovalState.Pending
@@ -277,7 +307,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val images = tool.output.filterIsInstance<UIMessagePart.Image>()
     val duration = rememberToolDuration(tool, loading)
 
-    val title = when (tool.toolName) {
+    val inferredTitle = when (tool.toolName) {
         ToolNames.MEMORY -> when (memoryAction) {
             MemoryActions.CREATE -> stringResource(R.string.chat_message_tool_create_memory)
             MemoryActions.EDIT -> stringResource(R.string.chat_message_tool_edit_memory)
@@ -406,6 +436,9 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
         else -> stringResource(R.string.chat_message_tool_call_generic, toolDisplayName(tool.toolName, tool.input))
     }
+    // 模型自己写的中文标题优先（工具参数 title，schema 里标 required 但不硬校验）；
+    // 没填或三方/MCP 工具没有这个字段时，回退到上面的推断。
+    val title = arguments.getStringContent("title")?.takeIf { it.isNotBlank() } ?: inferredTitle
 
     // 判断是否有额外内容需要显示
     val hasExtraContent = when (tool.toolName) {
@@ -478,7 +511,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.shimmer(isLoading = loading),
-                maxLines = 2,
+                // 标题只占一行，长的在展开预览 / 弹窗里看全
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
@@ -521,14 +555,25 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         } else {
             null
         },
-        onClick = if (content != null || isPending || images.isNotEmpty()) {
+        // 运行中也要能点开：之前只在有结果/待审批时可点，用户看不到「正在跑什么」
+        onClick = if (content != null || isPending || images.isNotEmpty() || loading) {
             { showResult = true }
         } else {
             null
         },
-        content = if (hasExtraContent) {
+        content = if (hasExtraContent || loading || inlineVisible) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // 运行中：原位撑开「输入 + 输出」两个容器（不弹窗），
+                    // 输入停在顶部、输出自动跟随最新行；跑完延迟 1 秒再折叠。
+                    if (inlineVisible) {
+                        ToolInlinePreview(
+                            input = tool.input,
+                            output = tool.output
+                                .filterIsInstance<UIMessagePart.Text>()
+                                .joinToString("\n") { it.text },
+                        )
+                    }
                     if (tool.toolName == ToolNames.MEMORY &&
                         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
                     ) {
@@ -1292,4 +1337,68 @@ private fun formatToolSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"
     bytes < 1024 * 1024 -> "${bytes / 1024} KB"
     else -> "${bytes / (1024 * 1024)} MB"
+}
+
+/**
+ * 工具运行中的原位预览（取代以前那 6 行参数）。
+ *
+ * 上下两个容器：
+ * - 输入：停在顶部，可手动滚动；
+ * - 输出：自动跟随最新一行；用户手动上滑时暂停跟随，滑回底部再恢复。
+ * 两个容器各自限高，超出在容器内部滚动，不把整屏顶飞。
+ */
+@Composable
+private fun ToolInlinePreview(
+    input: String,
+    output: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // 输入容器：默认停在最顶端
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 120.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .verticalScroll(rememberScrollState(0))
+                .padding(8.dp),
+        ) {
+            Text(
+                text = input,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        if (output.isNotBlank()) {
+            val outputScroll = rememberScrollState()
+            var following by remember { mutableStateOf(true) }
+            // 是否贴着底部：用户上滑离开底部就暂停跟随，滑回底部再恢复
+            LaunchedEffect(outputScroll.value, outputScroll.maxValue) {
+                following = outputScroll.value >= outputScroll.maxValue - 8
+            }
+            LaunchedEffect(output) {
+                if (following) outputScroll.animateScrollTo(outputScroll.maxValue)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .verticalScroll(outputScroll)
+                    .padding(8.dp),
+            ) {
+                Text(
+                    text = output,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+    }
 }

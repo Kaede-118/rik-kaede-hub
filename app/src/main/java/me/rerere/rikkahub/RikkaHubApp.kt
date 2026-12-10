@@ -339,7 +339,8 @@ class RikkaHubApp : Application() {
                         putExtra(WebServerService.EXTRA_PORT, settings.webServerPort)
                         putExtra(WebServerService.EXTRA_LOCALHOST_ONLY, settings.webServerLocalhostOnly)
                     }
-                    startForegroundService(intent)
+                    // 普通服务启动：不再挂常驻通知；App 被杀时服务可能一并停止
+                    startService(intent)
                 }
             }.onFailure {
                 Log.e(TAG, "startWebServerIfEnabled failed", it)

@@ -2,6 +2,7 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.LocalIndication
@@ -9,7 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -17,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -52,6 +58,7 @@ import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.PencilEdit01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
+import me.rerere.hugeicons.stroke.Message01
 import me.rerere.hugeicons.stroke.FavouriteCircle
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.MoreVertical
@@ -88,6 +95,8 @@ fun ColumnScope.ChatMessageActionButtons(
     onClearTranslation: (UIMessage) -> Unit = {},
     /** 生成中：只保留编辑按钮，点它打断生成并改文本 */
     onlyEdit: Boolean = false,
+    /** 用户消息：操作条贴右，跟气泡同一侧 */
+    alignEnd: Boolean = false,
 ) {
     val context = LocalContext.current
     val settings = LocalSettings.current
@@ -106,7 +115,44 @@ fun ColumnScope.ChatMessageActionButtons(
     // 总开关打开时整条功能栏都不显示，单项开关再各自收掉一个按钮
     fun hidden(flag: Boolean): Boolean = flag || display.hideAllMessageActionBar
 
+    // 局域网注入 / 后台任务这类工具消息：只保留「复制」和「更多」，
+    // 编辑、重新生成、语音、翻译对它都没有意义。
+    val isToolInjected = message.parts.isNotEmpty() && message.parts.all {
+        it is UIMessagePart.Tool &&
+            (it.toolName == "lan_message" || it.toolName == "background_task")
+    }
+    if (isToolInjected) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!hidden(display.hideMessageCopyButton)) {
+                ChatMessageActionButton(
+                    icon = HugeIcons.Copy01,
+                    contentDescription = stringResource(R.string.copy),
+                    onClick = { context.copyMessageToClipboard(message) },
+                )
+            }
+            if (!hidden(display.hideMessageMoreButton)) {
+                ChatMessageActionButton(
+                    icon = HugeIcons.MoreVertical,
+                    contentDescription = stringResource(R.string.more_options),
+                    onClick = onOpenActionSheet,
+                )
+            }
+            if (display.showDateTimeInMessage && !hidden(display.hideMessageTimeButton)) {
+                Text(
+                    text = message.createdAt.toJavaLocalDateTime().toMessageTimeString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+            }
+        }
+        return
+    }
+
     FlowRow(
+        modifier = Modifier.align(if (alignEnd) Alignment.End else Alignment.Start),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -319,6 +365,12 @@ internal fun ChatMessageActionButton(
     }
 }
 
+/** 菜单网格的列数 */
+private const val ACTION_GRID_COLUMNS = 4
+
+/** 菜单每页显示的行数；总项数超过一页时出现翻页按钮 */
+private const val ACTION_PAGE_ROWS = 2
+
 private class MessageSheetAction(
     val icon: ImageVector,
     val label: String,
@@ -337,24 +389,23 @@ fun ChatMessageActionsSheet(
     onSelectAndCopy: () -> Unit,
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
-    onWebViewPreview: () -> Unit,
     onMultiSelect: (() -> Unit)? = null,
+    /** 引用这条消息：把引用塞进输入框，下一条消息带上它 */
+    onQuote: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)),
     ) {
-        // WebView Preview (only show if message has text content)
-        val hasTextContent = message.parts.filterIsInstance<UIMessagePart.Text>()
-            .any { it.text.isNotBlank() }
         val actions = buildList {
             if (onMultiSelect != null) {
                 add(MessageSheetAction(HugeIcons.CheckmarkSquare02, stringResource(R.string.chat_message_multi_select), onClick = onMultiSelect))
             }
             add(MessageSheetAction(HugeIcons.TextSelection, stringResource(R.string.select_and_copy), onClick = onSelectAndCopy))
-            if (hasTextContent) {
-                add(MessageSheetAction(HugeIcons.WebDesign01, stringResource(R.string.render_with_webview), onClick = onWebViewPreview))
+
+            if (onQuote != null) {
+                add(MessageSheetAction(HugeIcons.Message01, "引用", onClick = onQuote))
             }
             add(MessageSheetAction(HugeIcons.Edit01, stringResource(R.string.edit), onClick = onEdit))
             add(MessageSheetAction(HugeIcons.Share04, stringResource(R.string.share), onClick = onShare))
@@ -381,33 +432,83 @@ fun ChatMessageActionsSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            // 4 列 × 2 行的网格，超过一页就翻页。
+            // 相比整行列表：一屏能看全常用项，项再多也不会把底部弹出撑满。
+            val pageSize = ACTION_PAGE_ROWS * ACTION_GRID_COLUMNS
+            val pages = actions.chunked(pageSize)
+            var pageIndex by remember { mutableStateOf(0) }
+            val currentPageActions = pages.getOrElse(pageIndex) { emptyList() }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                actions.fastForEachIndexed { index, action ->
-                    SegmentedListItem(
-                        onClick = {
-                            onDismissRequest()
-                            action.onClick()
-                        },
-                        shapes = ListItemDefaults.segmentedShapes(index = index, count = actions.size),
-                        colors = if (action.destructive) {
-                            ListItemDefaults.segmentedColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                leadingContentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        } else {
-                            ListItemDefaults.segmentedColors()
-                        },
-                        leadingContent = {
-                            Icon(
-                                imageVector = action.icon,
-                                contentDescription = null,
-                            )
-                        },
-                    ) {
-                        Text(action.label)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    currentPageActions.chunked(ACTION_GRID_COLUMNS).forEach { rowActions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            rowActions.forEach { action ->
+                                val tint = if (action.destructive) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            onDismissRequest()
+                                            action.onClick()
+                                        }
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = action.icon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                        tint = tint,
+                                    )
+                                    Text(
+                                        text = action.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = tint,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            // 最后一行不足一列时补空位，保证列宽一致
+                            repeat(ACTION_GRID_COLUMNS - rowActions.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // 翻页按钮：项目多于一页时才出现
+                if (pages.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        IconButton(
+                            onClick = { pageIndex = (pageIndex - 1 + pages.size) % pages.size },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Text("︿", style = MaterialTheme.typography.titleSmall)
+                        }
+                        IconButton(
+                            onClick = { pageIndex = (pageIndex + 1) % pages.size },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Text("﹀", style = MaterialTheme.typography.titleSmall)
+                        }
                     }
                 }
             }

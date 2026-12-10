@@ -29,6 +29,22 @@ val nativeNdkVersion = nativeToolchainVersion("rikkahub.ndkVersion")
 val nativeCmakeVersion = nativeToolchainVersion("rikkahub.cmakeVersion")
 
 /**
+ * 当前源码的 git 短提交号，写进 BuildConfig.GIT_COMMIT 供「关于」页显示。
+ *
+ * 只用于界面文本（rik-kaede-hub <commit>），不参与 versionName / versionCode，
+ * 所以不会影响覆盖安装。读不到 git（无 git 或非仓库目录）时退化 "unknown"。
+ */
+fun gitShortCommit(): String = runCatching {
+    val process = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+        .directory(rootProject.projectDir)
+        .redirectErrorStream(true)
+        .start()
+    val text = process.inputStream.bufferedReader().use { it.readText() }.trim()
+    process.waitFor()
+    text.ifBlank { "unknown" }
+}.getOrDefault("unknown")
+
+/**
  * libhdguard.so 内置的派生因子。
  *
  * 它与由签名口令推导出的 kdfFactor 必须一致——native 侧按这个值分段异或存放。
@@ -218,6 +234,8 @@ android {
         // 版本号在本地线（238）上递增，保证覆盖安装
         versionCode = 253
         versionName = "3.3.1"
+        // 界面显示的版本串用 rik-kaede-hub + 源码提交号，APK 版本号保持不变
+        buildConfigField("String", "GIT_COMMIT", "\"" + gitShortCommit() + "\"")
 
         // 插件解密密钥的派生因子之一：由签名口令做 HMAC，口令只存在于
         // local.properties / CI secrets，不写入 APK 明文。APK 内只保留 HMAC 结果，

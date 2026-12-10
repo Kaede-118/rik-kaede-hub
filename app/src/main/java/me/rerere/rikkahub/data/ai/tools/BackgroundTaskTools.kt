@@ -74,6 +74,8 @@ fun createBackgroundTaskTools(
             Wait up to timeout_ms for a background task to finish.
             Returns finished=true with the result when it completes, or finished=false when the timeout hits —
             in that case the task is still running and you can do something else, then wait again.
+            If the user sends a new message while you wait, this turn is stopped early; the task itself keeps running,
+            so just call bg_wait again (or bg_log) later instead of assuming it failed.
         """.trimIndent(),
         parameters = {
             InputSchema.Obj(
@@ -93,14 +95,23 @@ fun createBackgroundTaskTools(
             val note = args.string("note")
             val timeout = (args.jsonObject["timeout_ms"] as? JsonPrimitive)?.content?.toLongOrNull()
                 ?: 60_000L
-            val finished = manager.await(id, timeout)
+            // 等待点同时监听「用户插话」：用户一发消息就结束等待并中性返回，
+            // 不取消后台任务，也不把整轮打掉——agent loop 接着处理他这条消息。
+            val outcome = manager.awaitOutcome(id, timeout)
             val task = manager.status(id)
+            val message = when (outcome) {
+                BackgroundTaskManager.WaitOutcome.Finished -> "任务已结束，结果见 result。"
+                BackgroundTaskManager.WaitOutcome.TimedOut ->
+                    "这次等待没等到新输出，任务还在跑；稍后再 bg_wait，或用 bg_log 看进度。"
+                BackgroundTaskManager.WaitOutcome.InterruptedByUser ->
+                    "用户插话了，本轮先停下等待；任务仍在后台跑，之后用 bg_wait 或 bg_log 继续取。"
+            }
             toolOutput {
                 put("task_id", id)
                 put("note", note)
-                put("finished", finished)
+                put("finished", outcome == BackgroundTaskManager.WaitOutcome.Finished)
                 put("status", task?.status ?: "UNKNOWN")
-                put("message", if (finished) "任务已结束，结果见 result。" else "还没跑完，可以先做别的事，稍后再 bg_wait。")
+                put("message", message)
                 task?.result?.takeIf { it.isNotBlank() }?.let { put("result", it.take(8000)) }
             }
         }

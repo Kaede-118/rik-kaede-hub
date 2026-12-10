@@ -25,6 +25,7 @@ import { McpPickerButton } from "~/components/input/mcp-picker";
 import { ExtensionPickerButton } from "~/components/input/extension-picker";
 import { EmojiPickerButton } from "~/components/input/emoji-picker";
 import { useSettingsStore } from "~/stores";
+import { buildReplyRef, setQuoteTarget, useQuoteTarget } from "~/stores/reply-quote";
 import { Button } from "~/components/ui/button";
 import {
   DropdownMenu,
@@ -223,6 +224,9 @@ function ChatInputInner({
       }))
       .filter((item): item is QuickMessageOption => item.content.length > 0);
   }, [currentAssistant?.quickMessageIds, settings?.quickMessages, t]);
+
+  // 右键「引用」选中的消息：非空时输入框上方显示引用条
+  const quoteTarget = useQuoteTarget();
 
   const imageInputRef = React.useRef<HTMLInputElement | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -570,6 +574,27 @@ function ChatInputInner({
                   {suggestion}
                 </button>
               ))}
+            </div>
+          ) : null}
+
+          {/* 待发送的引用：和附件同一层，在正文上方 */}
+          {quoteTarget ? (
+            <div className="flex items-start gap-2 px-2 pt-1">
+              <div className="border-primary/60 min-w-0 flex-1 border-l-2 pl-2">
+                <div className="text-primary text-[11px] leading-none">
+                  引用
+                </div>
+                <div className="text-muted-foreground mt-0.5 truncate text-xs leading-tight">
+                  {buildReplyRef(quoteTarget).preview}
+                </div>
+              </div>
+              <button
+                className="text-muted-foreground hover:text-foreground text-xs"
+                onClick={() => setQuoteTarget(null)}
+                type="button"
+              >
+                取消
+              </button>
             </div>
           ) : null}
 

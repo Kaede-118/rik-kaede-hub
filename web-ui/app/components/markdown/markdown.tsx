@@ -2,9 +2,10 @@ import * as React from "react";
 import { useTranslation } from "react-i18next";
 import { Streamdown } from "streamdown";
 
-import { StreamingPlainText } from "./streaming-text";
 import { cjk } from "@streamdown/cjk";
 import remarkGfm from "remark-gfm";
+import { remarkSoftBreaks } from "./soft-breaks";
+import { useThrottleMarkdownRender } from "./use-throttle-markdown";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
@@ -171,7 +172,7 @@ function MarkdownContent({
   return (
     <div className={cn("markdown", className)} data-trailing-cursor={trailingCursor ? "true" : undefined}>
       <Streamdown
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={[remarkSoftBreaks, remarkGfm, remarkMath]}
         rehypePlugins={[[rehypeKatex, { trust: true, strict: false }], rehypeRaw]}
         plugins={{ cjk: cjk }}
         // 不再传 animated / isAnimating：streamdown 的打字机动画是 React #310
@@ -289,6 +290,8 @@ function splitMarkdownBlocks(content: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
   let fence: string | null = null;
+  // `$$` 公式块内部不切：切开后两边都是不完整的公式，KaTeX 直接渲染失败
+  let inMath = false;
 
   const flush = () => {
     if (current.length > 0) {
@@ -297,8 +300,11 @@ function splitMarkdownBlocks(content: string): string[] {
     }
   };
 
-  for (const line of content.split("\n")) {
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const trimmed = line.trimStart();
+
     if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
       const marker = trimmed.slice(0, 3);
       if (fence === null) {
@@ -309,10 +315,37 @@ function splitMarkdownBlocks(content: string): string[] {
       current.push(line);
       continue;
     }
-    if (fence === null && line.trim() === "") {
+
+    // 围栏外的 `$$`：一行里出现奇数个才翻转公式块状态
+    //（`$$a+b$$` 这种行内公式是偶数个，不翻转）
+    //
+    // 用 includes + indexOf 手工计数，不用 split：split 每行都会分配一个数组，
+    // 140 tok/s 下这是每秒上千次的小对象分配，实测能省下可观的 GC 压力。
+    if (fence === null && line.includes("$$")) {
+      let markers = 0;
+      for (let at = line.indexOf("$$"); at !== -1; at = line.indexOf("$$", at + 2)) {
+        markers += 1;
+      }
+      if (markers % 2 === 1) inMath = !inMath;
+    }
+
+    if (fence === null && !inMath && line.trim() === "") {
+      // 引用块之间的空行不切：`> a` / 空行 / `> b` 是同一段引用，
+      // 切开会在中间多出一道缝
+      const previousIsQuote =
+        current.length > 0 && current[current.length - 1].trimStart().startsWith(">");
+      if (previousIsQuote) {
+        let next = i + 1;
+        while (next < lines.length && lines[next].trim() === "") next += 1;
+        if (next < lines.length && lines[next].trimStart().startsWith(">")) {
+          current.push(line);
+          continue;
+        }
+      }
       flush();
       continue;
     }
+
     current.push(line);
   }
   flush();
@@ -386,6 +419,13 @@ function BlocksRenderer({
   renderTail: (block: string, index: number) => React.ReactNode;
 }) {
   const [settled, setSettled] = React.useState(false);
+  // 尾块用 Markdown 渲染，但按「上次渲染耗时」节流（见 use-throttle-markdown）。
+  // 之前尾块是纯文本，虽然快，但会把 ** 之类的标记裸露出来，观感很糙。
+  const streamingTailForThrottle = isAnimating || !settled;
+  const throttledTail = useThrottleMarkdownRender(
+    blocks[blocks.length - 1] ?? "",
+    streamingTailForThrottle,
+  );
 
   React.useEffect(() => {
     if (isAnimating) {
@@ -426,10 +466,11 @@ function BlocksRenderer({
   return (
     <>
       {blocks.map((block, index) => {
-        // 尾块（正在写的那段）不渲染，只把闪烁光标挂到「最后一个已渲染块」的末尾，
-        // 这样光标始终跟在已显示文字的最后一行后面，而不是单独占一行。
-        if (index === lastIndex && streamingTail) return null;
-        return renderBlock(block, index, streamingTail && index === lastIndex - 1);
+        // 尾块（正在写的那段）用 Markdown 实时渲染，保证逐字可见；
+        // 节流只控制提交频率，定时器到点会读到最新内容，不会像旧实现那样
+        // 每个 chunk 都重置定时器、导致输出一直停在最早的一小段。
+        if (index === lastIndex && streamingTail) return renderTail(throttledTail, index);
+        return renderBlock(block, index, false);
       })}
     </>
   );
@@ -457,10 +498,22 @@ export default function Markdown(props: MarkdownProps) {
             trailingCursor={trailingCursor}
           />
         )}
-        renderTail={(block, index) => <StreamingPlainText key={index} text={block} />}
+        renderTail={(block, index) => (
+          <MarkdownBlockView
+            key={index}
+            {...props}
+            block={block}
+            isAnimating={false}
+            trailingCursor
+          />
+        )}
       />
     );
   }
 
-  return <MarkdownContent {...props} />;
+  return (
+    <BlockErrorBoundary fallback={props.content}>
+      <MarkdownContent {...props} />
+    </BlockErrorBoundary>
+  );
 }

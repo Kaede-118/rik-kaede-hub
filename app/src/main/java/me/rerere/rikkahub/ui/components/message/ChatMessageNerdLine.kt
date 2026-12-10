@@ -109,7 +109,13 @@ fun ChatMessageNerdLine(
         val awaitingModel = message.parts.isEmpty() ||
             (lastPart is UIMessagePart.Tool && lastPart.isExecuted)
         var waitingSeconds by remember { mutableStateOf(0) }
-        LaunchedEffect(Unit) {
+        // 计时起点绑到「本次等待」：除了 awaitingModel 翻转，parts 结构变化也算新一步。
+        // 光看 awaitingModel 不够——「工具已执行」状态下它在两个 step 之间一直是 true，
+        // effect 不会重启，秒数就接着上一次累加。
+        val waitingStepKey = message.parts.size to (lastPart as? UIMessagePart.Tool)?.toolCallId
+        LaunchedEffect(awaitingModel, waitingStepKey) {
+            if (!awaitingModel) return@LaunchedEffect
+            waitingSeconds = 0
             while (true) {
                 delay(1000)
                 waitingSeconds += 1
@@ -186,11 +192,8 @@ fun ChatMessageNerdLine(
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Layers01, stringResource(R.string.chat_message_usage_context)) },
                             content = {
+                                // 只留数值，不显示占比：占比在窄屏上会把这一行挤爆
                                 Text(text = "${stringResource(R.string.chat_message_usage_context)} ${contextTokens.formatNumber()}")
-                                if (contextLength != null) {
-                                    val percent = (contextTokens * 100f / contextLength).roundToInt()
-                                    Text(text = "（$percent%）")
-                                }
                             }
                         )
                         if (stats.steps > 1) {
@@ -202,11 +205,11 @@ fun ChatMessageNerdLine(
                         // 输入 / 输出都是多步累计值，不是最后一次请求的数值
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Upload02, stringResource(R.string.chat_message_usage_input)) },
-                            content = { Text(text = "${stats.total.promptTokens.formatNumber()} tokens") }
+                            content = { Text(text = "${stats.total.promptTokens.formatNumber()} in") }
                         )
                         StatsItem(
                             icon = { StatsIcon(HugeIcons.Download04, stringResource(R.string.chat_message_usage_output)) },
-                            content = { Text(text = "${stats.total.completionTokens.formatNumber()} tokens") }
+                            content = { Text(text = "${stats.total.completionTokens.formatNumber()} out") }
                         )
                     }
 
@@ -261,12 +264,7 @@ fun ChatMessageNerdLine(
                                 content = { Text(text = "${stats.tps.toFixed(1)} tok/s") }
                             )
                         }
-                        if (stats.durationMillis != null) {
-                            StatsItem(
-                                icon = { StatsIcon(HugeIcons.Clock02, stringResource(R.string.chat_message_usage_duration)) },
-                                content = { Text(text = "${(stats.durationMillis / 1000f).toFixed(1)}s") }
-                            )
-                        }
+                        // 单步耗时不显示（仍落库），只保留整轮总耗时，省一行宽度
                         // 整轮总耗时（多步工具调用时和上面的单次耗时差别很大）
                         if (stats.totalDurationMillis != null) {
                             StatsItem(

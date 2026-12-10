@@ -1,7 +1,7 @@
 import type { TokenUsage } from "./core";
 import type { UIMessageAnnotation } from "./annotations";
 import type { ConversationConfig } from "./conversation";
-import type { ModelSnapshot } from "./message";
+import type { ModelSnapshot, ReplyRef } from "./message";
 import type { UIMessagePart } from "./parts";
 
 export interface ConversationListDto {
@@ -68,6 +68,8 @@ export interface MessageDto {
   id: string;
   role: string;
   parts: UIMessagePart[];
+  /** 引用：这条消息回复的是哪一条 */
+  replyTo?: ReplyRef | null;
   annotations?: UIMessageAnnotation[];
   createdAt: string;
   finishedAt?: string | null;

@@ -6,6 +6,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.InfiniteTransition
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -51,6 +57,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Lucide
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
@@ -161,6 +168,11 @@ fun ChatMessage(
     messageDepth: Int = 0,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
+    /** 长按菜单里选了「引用」：把这条消息交给上层做输入框引用条 */
+    /** 引用回调：第二个参数是正文 part 在 message.parts 里的下标（null = 整条消息） */
+    onQuoteMessage: ((UIMessage, Int?) -> Unit)? = null,
+    /** 点引用条跳到被引用的那条消息；为 null 时引用条不可点 */
+    onJumpToMessage: ((Uuid) -> Unit)? = null,
     onImpersonate: (() -> Unit)? = null,
     onEdit: () -> Unit,
     onShare: () -> Unit,
@@ -177,6 +189,8 @@ fun ChatMessage(
     conversationCost: Double? = null,
     /** 原生模式（NATIVE）传 false：不建 WebView，卡片按纯文本显示。 */
     renderCards: Boolean = true,
+    /** 是否允许左滑引用（多选模式下关掉，让位给点选遮罩） */
+    enableSwipeQuote: Boolean = true,
 ) {
     val message = node.messages[node.selectIndex]
     val fullSettings = LocalSettings.current
@@ -231,6 +245,31 @@ fun ChatMessage(
                 var imageOrdinal = 0
 
                 segments.forEachIndexed { segIndex, segment ->
+                    // 提问单独成一组（只有一步，不会折叠），保证问题一直看得见
+                    if (segment is ChatSegment.AskUser) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            if (!isUserMessage) Spacer(Modifier.width(50.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                ChainOfThought(
+                                    modifier = Modifier.animateContentSize(),
+                                    steps = listOf(ThinkingStep.ToolStep(segment.tool)),
+                                ) { step ->
+                                    if (step is ThinkingStep.ToolStep) {
+                                        ChatMessageToolStep(
+                                            tool = step.tool,
+                                            loading = loading && !step.tool.isExecuted,
+                                            assistant = assistant,
+                                            onToolAnswer = onToolAnswer,
+                                            generationActive = loading,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (segment is ChatSegment.Tools) {
                         // 只有工具、没有正文的助手消息（比如被插话打断）：补头像 + 名字，
                         // 否则这条消息在视觉上没有归属
@@ -287,12 +326,34 @@ fun ChatMessage(
                         if (isImagePart && totalImages >= 3 && !imagesExpanded && currentImageOrdinal != 0) {
                             return@forEachIndexed
                         }
+                        // 两种排版：
+                        // - 默认：气泡贴边，头像只出现在对方那一侧
+                        // - 三列：头像 | 气泡 | 头像，气泡被夹在中间，不会横跨到对方头像下方
+                        val threeColumn = settings.threeColumnBubble
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
-                            horizontalArrangement = if (isUserMessage) Arrangement.End else Arrangement.Start,
+                            horizontalArrangement = if (threeColumn) {
+                                Arrangement.Start
+                            } else if (isUserMessage) {
+                                Arrangement.End
+                            } else {
+                                Arrangement.Start
+                            },
                         ) {
-                            if (!isUserMessage) {
+                            if (threeColumn) {
+                                // 左列固定宽度：助手头像放这里，用户消息留空
+                                Box(modifier = Modifier.width(BUBBLE_SIDE_COLUMN_WIDTH)) {
+                                    if (!isUserMessage) {
+                                        ChatMessageAssistantAvatar(
+                                            message = message,
+                                            model = model,
+                                            assistant = assistant,
+                                            loading = loading,
+                                        )
+                                    }
+                                }
+                            } else if (!isUserMessage) {
                                 ChatMessageAssistantAvatar(
                                     message = message,
                                     model = model,
@@ -335,7 +396,21 @@ fun ChatMessage(
 
 
 
-                                MessagePartsBlock(
+                                // 引用条只挂在消息的第一个正文段上，不能每段都画一遍。
+                                // 不能按 part 索引判断：带 reasoning 的消息正文在 index 1，那样永远画不出来。
+                                if (content === contentSegments.firstOrNull()) {
+                                    message.replyTo?.let { reply ->
+                                        ChatMessageQuote(
+                                            reply = reply,
+                                            onJump = onJumpToMessage?.let { jump ->
+                                                { jump(reply.messageId) }
+                                            },
+                                        )
+                                    }
+                                }
+
+                                val partBlock: @Composable () -> Unit = {
+                                    MessagePartsBlock(
                                     assistant = assistant,
                                     extraModeInjectionIds = extraModeInjectionIds,
                                     messageDepth = messageDepth,
@@ -350,8 +425,25 @@ fun ChatMessage(
                                     onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
                                     onUserMessageLongClick = { showActionsSheet = true },
                                     renderCards = renderCards,
-                                    messageKey = node.id.toString(),
-                                )
+                                        messageKey = node.id.toString(),
+                                    )
+                                }
+                                // 手势下沉到单个正文气泡：只有被滑的这一段位移，
+                                // 思考条 / 操作条 / 用量条这些兄弟节点不动。
+                                val partIndexForQuote = message.parts
+                                    .indexOfFirst { it === content.part }
+                                    .takeIf { it >= 0 }
+                                if (content.part is UIMessagePart.Text && onQuoteMessage != null) {
+                                    SwipeToQuoteBox(
+                                        enabled = enableSwipeQuote,
+                                        alignEnd = isUserMessage,
+                                        onQuote = { onQuoteMessage?.invoke(message, partIndexForQuote) },
+                                    ) {
+                                        partBlock()
+                                    }
+                                } else {
+                                    partBlock()
+                                }
 
                                 // 多图折叠的「+N / 收起」入口：折叠时第一张图后面显示 +N，
                                 // 展开后原来的 +N 位置和最后一张图后面都显示「收起」
@@ -376,7 +468,19 @@ fun ChatMessage(
                                 }
                             }
 
-                            if (isUserMessage) {
+                            if (threeColumn) {
+                                // 右列固定宽度：用户头像放这里，助手消息留空。
+                                // 两边都占住，气泡才真正被夹在中间。
+                                Box(modifier = Modifier.width(BUBBLE_SIDE_COLUMN_WIDTH)) {
+                                    if (isUserMessage) {
+                                        ChatMessageUserAvatar(
+                                            message = message,
+                                            avatar = settings.userAvatar,
+                                            nickname = settings.userNickname,
+                                        )
+                                    }
+                                }
+                            } else if (isUserMessage) {
                                 Spacer(Modifier.width(8.dp))
                                 ChatMessageUserAvatar(
                                     message = message,
@@ -432,11 +536,8 @@ fun ChatMessage(
                             shape = RoundedCornerShape(8.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {
-                            Text(
-                                text = "•••",
+                            WaitingDots(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         // 「等待模型响应」只指请求发出到开始出 token 这段；
@@ -461,9 +562,11 @@ fun ChatMessage(
             val hasTextContent = message.parts.any {
                 it is UIMessagePart.Text && it.text.isNotBlank()
             }
-            // 后台任务完成时注入的工具结果不挂操作条：它既不能编辑也不该重试
+            // 后台任务结果、局域网注入的消息都不挂操作条：它们既不能编辑也不该重试，
+            // 复制出来只有一行 [工具] xxx；到达时间在发送者那一行仍然显示。
             val isInjectedTaskResult = message.parts.isNotEmpty() && message.parts.all {
-                it is UIMessagePart.Tool && it.toolName == "background_task"
+                it is UIMessagePart.Tool &&
+                    (it.toolName == "background_task" || it.toolName == "lan_message")
             }
             val showActions = when {
                 isInjectedTaskResult -> false
@@ -480,11 +583,17 @@ fun ChatMessage(
                     fadeOut(motionScheme.fastEffectsSpec())
             ) {
                 Column(
-                    modifier = Modifier.animateContentSize()
+                    modifier = Modifier
+                        // 撑满父宽度：左缘按气泡缩进，右缘不受气泡那一栏的边界限制
+                        .fillMaxWidth()
+                        .animateContentSize()
+                        // 操作条与气泡左缘对齐（助手侧有头像/侧栏占位）
+                        .padding(start = if (settings.threeColumnBubble) BUBBLE_SIDE_COLUMN_WIDTH else 50.dp)
                 ) {
                     ChatMessageActionButtons(
                         message = message,
                         onlyEdit = lastMessage && loading && !message.parts.isEmptyUIMessage(),
+                        alignEnd = message.role == MessageRole.USER,
                         onRegenerate = onRegenerate,
                         onEdit = onEdit,
                         onImpersonate = onImpersonate,
@@ -509,6 +618,10 @@ fun ChatMessage(
                 message = message,
                 conversationCost = conversationCost,
                 generating = loading,
+                // 用量行同样与气泡左缘对齐，不要顶到屏幕边
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = if (settings.threeColumnBubble) BUBBLE_SIDE_COLUMN_WIDTH else 50.dp),
             )
             }
         }
@@ -528,21 +641,10 @@ fun ChatMessage(
             },
             isFavorite = isFavorite,
             onToggleFavorite = onToggleFavorite,
-            onWebViewPreview = {
-                val textContent = message.parts
-                    .filterIsInstance<UIMessagePart.Text>()
-                    .joinToString("\n\n") { it.text }
-                    .trim()
-                if (textContent.isNotBlank()) {
-                    val htmlContent = buildMarkdownPreviewHtml(
-                        context = context,
-                        markdown = textContent,
-                        colorScheme = colorScheme
-                    )
-                    val contentId = WebViewContentCache.store(context.cacheDir, htmlContent)
-                    navController.navigate(Screen.WebView(contentId = contentId))
-                }
-            },
+            // 操作条上的「引用」引用整条消息（第一段正文），不放 part 索引
+            onQuote = onQuoteMessage?.let { callback -> { callback(message, null) } },
+            // 长按菜单不再提供「网页视图预览」：它的用途可以忽略，
+            // 点开只是把正文渲染一遍，反而多一层导航。
             onDismissRequest = {
                 showActionsSheet = false
             }
@@ -564,6 +666,52 @@ fun ChatMessage(
  *
  * 折叠态只显示第一张图，胶囊显示剩余张数；展开后同一位置与最后一张图后面各放一个「收起」。
  */
+/**
+ * 等待态省略号：三个点按 150ms 相位错开依次亮起，900ms 一轮。
+ *
+ * 原来是写死的 "•••"，在「模型还没吐第一个字」的那几秒里看起来像界面卡死了。
+ * 只动透明度、不动布局尺寸，所以不会引起气泡宽度跳动。
+ */
+@Composable
+private fun WaitingDots(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "waiting-dots")
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(3) { index ->
+            Text(
+                text = "•",
+                modifier = Modifier.alpha(transition.waitingDotAlpha(index)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * 单个点的呼吸曲线：0~150ms 由暗到亮，150~300ms 由亮回暗，其余时间保持暗。
+ * [index] 决定相位偏移，三个点因此看起来是「依次亮起」而不是一起闪。
+ */
+@Composable
+private fun InfiniteTransition.waitingDotAlpha(index: Int): Float =
+    animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 900
+                0.25f at 0
+                1f at 150
+                0.25f at 300
+            },
+            initialStartOffset = StartOffset(index * 150),
+        ),
+        label = "waiting-dot-$index",
+    ).value
+
 @Composable
 private fun ChatMessageImageToggleChip(
     text: String,
@@ -589,11 +737,24 @@ private fun ChatMessageImageToggleChip(
 // 思考链折叠时默认保留的尾部步骤数
 private const val COLLAPSED_VISIBLE_STEPS = 2
 
+/** 提问工具的 toolName；必须单独成段，不能跟着工具组折叠（否则用户看不到问题） */
+private const val ASK_USER_TOOL_NAME = "ask_user"
+
+/** 三列布局里左右两侧头像列的宽度 */
+private val BUBBLE_SIDE_COLUMN_WIDTH = 50.dp
+
 @OptIn(FlowPreview::class)
 /** 手机端 SNS 分段：一段正文，或一组连续的工具调用 */
 private sealed interface ChatSegment {
     data class Content(val part: UIMessagePart, val index: Int) : ChatSegment
     data class Tools(val steps: List<ThinkingStep>) : ChatSegment
+    /**
+     * 提问工具单独成段。
+     *
+     * 它混在工具组里时，步骤一多就会跟着折叠，用户看不到问题、也就没法回答；
+     * 单独包成一组（只有一步）就不会折叠。
+     */
+    data class AskUser(val tool: UIMessagePart.Tool) : ChatSegment
 }
 
 /** 按渲染顺序把 parts 切成段（复用 groupMessageParts 的分组规则） */
@@ -602,17 +763,25 @@ private fun List<UIMessagePart>.toChatSegments(): List<ChatSegment> =
         when (block) {
             is MessagePartBlock.ContentBlock -> listOf(ChatSegment.Content(block.part, block.index))
             is MessagePartBlock.ChartBlock -> listOf(ChatSegment.Content(block.tool, block.index))
+            is MessagePartBlock.LanMessageBlock -> listOf(ChatSegment.Content(block.tool, block.index))
             is MessagePartBlock.ThinkingBlock -> buildList<ChatSegment> {
+                val rest = mutableListOf<ThinkingStep>()
                 // 后台任务工具带了 note：那是模型写给用户看的说明，单独成段当正文，
                 // 否则整条消息只剩折叠的工具条，看上去是空的
                 block.steps.forEach { step ->
                     val tool = (step as? ThinkingStep.ToolStep)?.tool
+                    // 提问必须一直可见，不能被折叠：抽出来单独成段
+                    if (tool != null && tool.toolName == ASK_USER_TOOL_NAME) {
+                        add(ChatSegment.AskUser(tool))
+                        return@forEach
+                    }
+                    rest.add(step)
                     val note = tool?.backgroundTaskNote()
                     if (note != null) {
                         add(ChatSegment.Content(UIMessagePart.Text(note), block.steps.indexOf(step)))
                     }
                 }
-                add(ChatSegment.Tools(block.steps))
+                if (rest.isNotEmpty()) add(ChatSegment.Tools(rest))
             }
         }
     }
@@ -687,9 +856,16 @@ private fun MessageToolsSummary(
         // 只有「单思考块」固定占正文一半宽：它的秒数每 50ms 刷新一次，
         // 自适应宽度会跟着「思考了 1 秒 / 2 秒」来回抽，边缘左右跳。
         // 多步骤/工具块保持原来的自适应行为。
-        modifier = Modifier
-            .animateContentSize()
-            .then(if (singleReasoning) Modifier.fillMaxWidth(0.5f) else Modifier),
+        modifier = Modifier.animateContentSize(),
+        // 不要给单思考块限宽。
+        //
+        // 限宽本来是为了「秒数每 50ms 刷新导致卡片边缘抽动」，但单思考块的展开是
+        // **步骤级**的（ChainOfThought 自己没有折叠按钮、expanded 恒为 false），
+        // 限宽会一直生效，展开后正文就被挤在半个屏宽里。
+        // 固定全宽同样能防抽动（宽度不再随内容变化），还能和其他工具条对齐。
+        // 单思考块不参与限宽：它的展开是内层状态，外层卡片感知不到，
+        // 一限就变成「点开了还是半屏」。多步骤批次才用 0.5f（点开时外层知道）。
+        collapsedWidthFraction = if (singleReasoning) 1f else 0.5f,
         steps = steps,
         summaryText = if (singleReasoning) null else summary,
         initiallyExpanded = startExpanded,
@@ -709,7 +885,8 @@ private fun MessageToolsSummary(
                         reasoning = step.reasoning,
                         model = model,
                         assistant = assistant,
-                        collapsedAdaptiveWidth = true,
+                        // 折叠态跟着批次的半屏宽走，不再自适应，避免宽度跳动
+                        collapsedAdaptiveWidth = false,
                     )
                 }
             }
@@ -722,6 +899,13 @@ private fun MessageToolsSummary(
                         assistant = assistant,
                         onToolApproval = onToolApproval,
                         onToolAnswer = onToolAnswer,
+                        generationActive = loading,
+                        // 同批里后面还有没跑完的工具 → 视为「下一步已经开始」
+                        nextStepStarted = steps.any { other ->
+                            other is ThinkingStep.ToolStep &&
+                                other.tool !== step.tool &&
+                                !other.tool.isExecuted
+                        },
                     )
                 }
             }
@@ -872,6 +1056,10 @@ private fun MessagePartsBlock(
             is MessagePartBlock.ChartBlock -> key(block.index) {
                 val spec = remember(block.tool.input) { ChartSpec.fromJson(block.tool.inputAsJson()) }
                 spec?.let { ChartCard(spec = it) }
+            }
+
+            is MessagePartBlock.LanMessageBlock -> key(block.index) {
+                ChatMessageLanMessage(tool = block.tool)
             }
 
             is MessagePartBlock.ContentBlock -> key(block.index) {

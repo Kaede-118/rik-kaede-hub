@@ -51,7 +51,13 @@ python3 tools/verify_db_migrations.py         # 用 sqlite3 验证任意旧版�
 
 # 安装（覆盖更新，静默）
 adb install -r app\build\outputs\apk\localRelease\app-localRelease.apk
+
+# 装完必须拉起 App：覆盖安装会杀掉进程，内嵌的 Web 服务（8080）随之断开，
+# 之后所有走 Web API 的操作（推送消息、下发配置、查设置）都会连接失败。
+adb shell monkey -p me.rerere.rikkahub.huadeng.local -c android.intent.category.LAUNCHER 1
 ```
+
+- **`adb install` 之后必须顺手拉起 App**（见上面命令）：覆盖安装会杀进程，手机上的 Ktor 服务（8080）跟着停，不拉起就会一直连不上。拉起后等约 10 秒再访问 8080 验证；`curl` 返回 HTTP 000 基本就是 App 没起来。
 
 - Chaquopy 需要 Python 3.12：构建前把 uv 的 3.12 目录放到 PATH 最前（`C:\Users\Kaede\AppData\Roaming\uv\python\cpython-3.12.15-windows-x86_64-none`）。
 - **本地/分叉构建必须先设 `$env:HDGUARD_SKIP_CHECK='true'`**：签名口令推导的因子不可能等于 `app/build.gradle.kts` 里的 `HD_GUARD_EXPECTED_FACTOR`（那是上游密钥），不设会直接中断构建。代价是该 APK 无法解密 v2 加密插件，其余功能不受影响。

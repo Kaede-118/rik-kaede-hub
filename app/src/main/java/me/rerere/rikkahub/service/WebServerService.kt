@@ -48,10 +48,7 @@ class WebServerService : Service() {
             ACTION_START -> {
                 val port = intent.getIntExtra(EXTRA_PORT, 8080)
                 val localhostOnly = intent.getBooleanExtra(EXTRA_LOCALHOST_ONLY, false)
-                if (!startForegroundCompat()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
+                // 不再常驻通知栏：普通服务即可，App 在前台时稳定可用
                 startObservingState()
                 webServerManager.start(port = port, localhostOnly = localhostOnly)
             }
@@ -66,10 +63,6 @@ class WebServerService : Service() {
 
             null -> {
                 // 兜底：intent 为 null 时根据设置决定是否启动
-                if (!startForegroundCompat()) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
                 serviceScope.launch {
                     val settings = settingsStore.awaitLoaded()
                     if (settings.webServerEnabled) {
@@ -122,13 +115,10 @@ class WebServerService : Service() {
                 when {
                     state.isRunning -> {
                         wasRunning = true
-                        val host = if (state.localhostOnly) "localhost" else (state.address ?: "localhost")
-                        val url = "http://$host:${state.port}"
-                        updateNotification(buildRunningNotification(url))
+                        // 不再更新通知栏：服务状态只在 App 内展示
                     }
 
                     wasRunning && !state.isRunning && !state.isLoading -> {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
                 }

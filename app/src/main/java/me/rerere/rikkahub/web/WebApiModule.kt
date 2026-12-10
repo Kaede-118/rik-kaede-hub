@@ -33,7 +33,13 @@ import me.rerere.rikkahub.web.dto.WebAuthTokenResponse
 import me.rerere.rikkahub.web.routes.aiIconRoutes
 import me.rerere.rikkahub.web.routes.assetsRoutes
 import me.rerere.rikkahub.web.routes.conversationRoutes
+import me.rerere.rikkahub.web.routes.apiDocsRoutes
+import me.rerere.rikkahub.web.routes.clientLogRoutes
+import me.rerere.rikkahub.web.routes.inboxRoutes
+import me.rerere.rikkahub.web.routes.lanCompatRoutes
+import me.rerere.rikkahub.web.routes.subscriptionStreamRoutes
 import me.rerere.rikkahub.web.routes.emojiRoutes
+import me.rerere.rikkahub.web.routes.lanMessageRoutes
 import me.rerere.rikkahub.web.routes.eventsRoutes
 import me.rerere.rikkahub.web.routes.filesRoutes
 import me.rerere.rikkahub.web.routes.folderRoutes
@@ -144,6 +150,9 @@ fun Application.configureWebApi(
 
     routing {
         route("/api") {
+            // 文档放在鉴权之外：端点清单本身不含敏感数据，未登录也能先看
+            apiDocsRoutes()
+
             post("/auth/token") {
                 val settings = settingsStore.settingsFlow.value
                 if (!settings.webServerJwtEnabled) {
@@ -171,6 +180,8 @@ fun Application.configureWebApi(
             }
 
             aiIconRoutes(context)
+            // 前端报错收集：白屏时前端自己看不到控制台，放鉴权外保证登录前也能上报
+            clientLogRoutes(context)
             // 表情图片：Web 端用 <img> 直接加载，因此同样放在鉴权之外
             emojiRoutes(context, settingsStore)
 
@@ -183,6 +194,10 @@ fun Application.configureWebApi(
                     filesRoutes(filesManager, context)
                     workspaceRoutes(workspaceRepository)
                     taskRoutes()
+                    lanMessageRoutes(chatService, conversationRepo)
+                    lanCompatRoutes(chatService, conversationRepo)
+                    inboxRoutes(chatService, conversationRepo)
+                    subscriptionStreamRoutes(chatService)
                     assetsRoutes(context)
                 }
             } else {
@@ -192,6 +207,10 @@ fun Application.configureWebApi(
                 settingsRoutes(settingsStore)
                 filesRoutes(filesManager, context)
                 workspaceRoutes(workspaceRepository)
+                lanMessageRoutes(chatService, conversationRepo)
+                lanCompatRoutes(chatService, conversationRepo)
+                inboxRoutes(chatService, conversationRepo)
+                subscriptionStreamRoutes(chatService)
                 assetsRoutes(context)
             }
         }

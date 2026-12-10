@@ -84,6 +84,7 @@ import me.rerere.rikkahub.data.model.EmojiSegment
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.message.ChatMessageAssistantAvatar
+import me.rerere.rikkahub.ui.components.message.ChatMessageLanMessage
 import me.rerere.rikkahub.ui.components.message.MessagePartBlock
 import me.rerere.rikkahub.ui.components.message.ThinkingStep
 import me.rerere.rikkahub.ui.components.message.tools.toolDisplayName
@@ -661,6 +662,11 @@ private fun ExportedChatMessage(
                     is MessagePartBlock.ChartBlock -> {
                         val spec = remember(block.tool.input) { ChartSpec.fromJson(block.tool.inputAsJson()) }
                         spec?.let { ChartCard(spec = it) }
+                    }
+
+                    // 局域网消息：导出图里保留卡片外观，正文按截断样式显示
+                    is MessagePartBlock.LanMessageBlock -> {
+                        ChatMessageLanMessage(tool = block.tool)
                     }
 
                     is MessagePartBlock.ContentBlock -> {

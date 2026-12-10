@@ -15,7 +15,9 @@ import com.google.firebase.analytics.FirebaseAnalytics
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -31,6 +33,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.provider.Model
+import me.rerere.ai.ui.ReplyRef
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
@@ -66,6 +69,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.ui.hooks.writeStringPreference
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 import me.rerere.rikkahub.utils.UiState
+import me.rerere.rikkahub.utils.toQuotePreview
 import me.rerere.rikkahub.utils.UpdateChecker
 import java.util.Locale
 import kotlin.uuid.Uuid
@@ -275,7 +279,38 @@ class ChatVM(
         if (content.isEmptyInputMessage()) return
         analytics?.logEvent("ai_send_message", null)
 
-        chatService.sendMessage(_conversationId, content, answer)
+        // 引用跟着这次发送走，发完立即清空，避免下一条消息还挂着同一个引用
+        val reply = _pendingReply.value
+        _pendingReply.value = null
+        chatService.sendMessage(_conversationId, content, answer, replyTo = reply)
+    }
+
+    /** 当前待发送的引用（界面上输入框上方那条引用条的数据源） */
+    private val _pendingReply = MutableStateFlow<ReplyRef?>(null)
+    val pendingReply: StateFlow<ReplyRef?> = _pendingReply.asStateFlow()
+
+    /**
+     * 左滑 / 长按某条消息选择「引用」时调用；重复引用同一条会替换。
+     *
+     * [partIndex] 是正文 part 在 `message.parts` 里的下标：传了就只取那一段的文本做预览，
+     * 不传就退回整条消息（旧行为）。
+     */
+    fun setPendingReply(message: UIMessage, partIndex: Int? = null) {
+        val text = partIndex
+            ?.let { index -> message.parts.getOrNull(index) as? UIMessagePart.Text }
+            ?.text
+            ?: message.toText()
+        _pendingReply.value = ReplyRef(
+            messageId = message.id,
+            preview = text.toQuotePreview(),
+            role = message.role,
+            seq = conversation.value.currentMessages.indexOfFirst { it.id == message.id } + 1,
+            partIndex = partIndex,
+        )
+    }
+
+    fun clearPendingReply() {
+        _pendingReply.value = null
     }
 
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {

@@ -16,7 +16,9 @@ export type ThinkingStep =
 export type MessageSegment =
   | { kind: "text"; part: UIMessagePart; timestamp?: number }
   | { kind: "emoji"; name: string; timestamp?: number }
-  | { kind: "tools"; steps: ThinkingStep[] };
+  | { kind: "tools"; steps: ThinkingStep[] }
+  /** 局域网消息：独立成卡片，不折叠进工具组 */
+  | { kind: "lan"; tool: ToolPart };
 
 /** bg_start / bg_wait 的 note：模型写给用户看的一句话说明 */
 function backgroundTaskNote(tool: ToolPart): string | null {
@@ -64,6 +66,13 @@ export function buildMessageSegments(
       return;
     }
     if (part.type === "tool") {
+      // 局域网消息是「外面推进来的」，不是模型自己调的工具：
+      // 单独成卡，别和其他工具调用挤在一条折叠行里
+      if (part.toolName === "lan_message") {
+        flushTools();
+        segments.push({ kind: "lan", tool: part });
+        return;
+      }
       pendingTools.push({ type: "tool", tool: part });
       return;
     }
