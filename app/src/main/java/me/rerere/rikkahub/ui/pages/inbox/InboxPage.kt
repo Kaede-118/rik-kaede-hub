@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -447,19 +448,6 @@ private fun TransferBubble(
             }
         }
 
-        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.secondaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = if (fromPhone) "机" else "脑",
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
     }
 }
 
@@ -476,7 +464,8 @@ private fun TransferInputBar(
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            // imePadding：输入法弹出时整条输入栏跟着上移，别被键盘盖住
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -489,19 +478,44 @@ private fun TransferInputBar(
             IconButton(onClick = onFiles) {
                 Icon(HugeIcons.File02, contentDescription = "文件", modifier = Modifier.size(20.dp))
             }
-            TextField(
-                value = draft,
-                onValueChange = onDraftChange,
-                placeholder = { Text("发文字给电脑") },
-                singleLine = true,
+            // 输入区照聊天页：圆角胶囊 + 内嵌提示文字，不再是 TextField 的方块
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier.weight(1f),
-                colors = TextFieldDefaults.colors(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSendText(draft) }),
-            )
-            IconButton(onClick = { onSendText(draft) }, enabled = draft.isNotBlank()) {
-                Text("发送", style = MaterialTheme.typography.labelLarge)
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = draft,
+                        onValueChange = onDraftChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSendText(draft) }),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            if (draft.isEmpty()) {
+                                Text(
+                                    text = "发文字给电脑",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            innerTextField()
+                        },
+                    )
+                }
             }
+            androidx.compose.material3.TextButton(
+                onClick = { onSendText(draft) },
+                enabled = draft.isNotBlank(),
+            ) { Text("发送") }
         }
     }
 }
