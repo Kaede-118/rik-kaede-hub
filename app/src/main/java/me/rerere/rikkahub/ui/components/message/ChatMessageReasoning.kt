@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import me.rerere.ai.provider.Model
@@ -184,7 +185,8 @@ private fun ReasoningContent(
                                 )
                             }
                         }
-                        .heightIn(max = 100.dp)
+                        // 折叠预览的高度上限：太高会把正文挤下去，100dp 减到 80dp（约矮 20%）
+                        .heightIn(max = 80.dp)
                         .verticalScroll(scrollState)
                 } else {
                     contentModifier
@@ -262,6 +264,8 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     ControlledChainOfThoughtStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
         onExpandedChange = { state.onExpandedChange(it, loading) },
+        // 单思考块比工具行更紧凑：上下内边距 8dp → 3dp，配合上面压紧的两行文字
+        verticalPadding = 3.dp,
         icon = {
             Icon(
                 imageVector = HugeIcons.Idea01,
@@ -274,22 +278,31 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
             if (showThinkingTitle) {
                 ReasoningTitle(title = thinkingTitle!!)
             } else {
-                // 两行：第一行「思考 · N 秒」，第二行只放预览（单行截断、跟随推进）
-                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                // 两行：第一行「思考 · N 秒」，第二行只放预览（单行截断、跟随推进）。
+                // 行距比默认更紧：单思考块太高会把正文挤下去，这里按「约矮两成」压过。
+                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     Text(
                         text = stringResource(
                             R.string.deep_thinking_seconds,
                             // 整数秒：小数位每秒都在变，看着抖
                             state.duration.inWholeSeconds.toFloat()
                         ),
-                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = chatFontFamily),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = chatFontFamily,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                        ),
                         color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.shimmer(isLoading = loading),
                     )
                     if (previewLine != null) {
                         Text(
                             text = previewLine,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = chatFontFamily),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = chatFontFamily,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                            ),
                             color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

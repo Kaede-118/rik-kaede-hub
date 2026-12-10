@@ -376,7 +376,9 @@ class BackgroundTaskManager(
             else -> task.status
         }
         val summary = buildString {
-            appendLine("后台任务 ${task.id} $statusLabel（$typeLabel）。")
+            // 首行写死身份标记：这是系统事件，不是用户发来的消息
+            appendLine("【系统事件】后台任务 ${task.id} $statusLabel（$typeLabel）。")
+            appendLine("（这是后台任务的结果，不是用户的发言；需要完整输出请用 bg_result。）")
             task.title.takeIf { it.isNotBlank() }?.let { appendLine("标题：$it") }
             task.result?.takeIf { it.isNotBlank() }?.let {
                 appendLine("结果：")
@@ -386,7 +388,7 @@ class BackgroundTaskManager(
         chatService.injectBackgroundTaskResult(
             conversationId = conversationId,
             toolCallId = "bgtask_${task.id}",
-            toolName = "background_task",
+            toolName = me.rerere.rikkahub.data.ai.tools.BACKGROUND_TASK_TOOL_NAME,
             title = task.title.ifBlank { task.payload.take(40) },
             statusText = statusLabel,
             text = summary,

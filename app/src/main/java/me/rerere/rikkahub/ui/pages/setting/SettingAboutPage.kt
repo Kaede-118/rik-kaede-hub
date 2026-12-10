@@ -61,7 +61,6 @@ import kotlin.math.roundToInt
 import me.rerere.hugeicons.stroke.Alert02
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Code
-import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.SmartPhone01
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
@@ -72,12 +71,8 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.SoundEffectPlayer
-import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import me.rerere.ui.easteregg.EmojiBurstHost
-
-// 本分叉仓库：只留许可一栏指回自己的 LICENSE，别处不再出现上游站点与仓库
-private const val GITHUB_REPO_URL = "https://github.com/MiaoWuNYA/rikkahub-sillytavern-android"
 
 @Composable
 fun SettingAboutPage() {
@@ -234,20 +229,6 @@ fun SettingAboutPage() {
                             leadingContent = { CardGroupIcon(HugeIcons.Alert02, containerColor = containerColor, contentColor = contentColor) },
                             supportingContent = { Text(me.rerere.rikkahub.utils.l10n("查看闪退现场日志", "Inspect crash reports")) },
                             headlineContent = { Text(me.rerere.rikkahub.utils.l10n("崩溃日志", "Crash Logs")) },
-                        )
-                    }
-                }
-
-                item {
-                    val containerColor = MaterialTheme.colorScheme.tertiaryContainer
-                    val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-                    CardGroup {
-                        // 许可证是唯一保留的外链：不指向上游站点，只回本仓库的 LICENSE
-                        item(
-                            onClick = { context.openUrl("$GITHUB_REPO_URL/blob/master/LICENSE") },
-                            leadingContent = { CardGroupIcon(HugeIcons.File02, containerColor = containerColor, contentColor = contentColor) },
-                            supportingContent = { Text("$GITHUB_REPO_URL/blob/master/LICENSE") },
-                            headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )
                     }
                 }

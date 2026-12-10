@@ -1,35 +1,41 @@
 package me.rerere.rikkahub.ui.components.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
-import coil3.compose.rememberAsyncImagePainter
 
 /** 双击放大到的倍率（相对「屏幕等宽」基准） */
 private const val DOUBLE_TAP_SCALE = 2f
@@ -59,37 +65,24 @@ internal fun ZoomableImagePage(
     onSingleTap: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 容器（屏幕）尺寸，用于计算缩放基准与拖动边界
+    // 容器（屏幕）尺寸：用来决定图片是居中还是顶端对齐
     var container by remember { mutableStateOf(IntSize.Zero) }
-    // 原图高宽比（height / width），加载成功后才有值
-    var imageAspect by remember(model) { mutableFloatStateOf(0f) }
+    // 图片排版后的尺寸（屏幕宽 × 原图比例），加载成功后才有值
+    var content by remember(model) { mutableStateOf(IntSize.Zero) }
     // 缩放倍率：1f 表示「屏幕等宽」
     var scale by remember(model) { mutableFloatStateOf(1f) }
     var offset by remember(model) { mutableStateOf(Offset.Zero) }
-    val density = LocalDensity.current
+    // 加载状态：只有真的在加载才转圈，失败就报错并可重试
+    var loading by remember(model) { mutableStateOf(true) }
+    var errorText by remember(model) { mutableStateOf<String?>(null) }
+    // 重试计数：变化时重建 AsyncImage，等于重新发起一次请求
+    var reloadKey by remember(model) { mutableIntStateOf(0) }
 
-    // 图片按屏幕等宽铺开后的高度（px），可能远高于屏幕
-    val baseHeightPx = container.width * imageAspect
-
-    // 先用 painter 发起加载、拿原图尺寸。
-    // 如果等 AsyncImage 的 onSuccess 才设置 imageAspect，就会出现
-    // 「AsyncImage 等 aspect、aspect 等 AsyncImage」的死锁，页面永远黑屏。
-    val sizePainter = rememberAsyncImagePainter(model)
-    val sizeState = sizePainter.state
-    LaunchedEffect(sizeState.value) {
-        val success = sizeState.value as? AsyncImagePainter.State.Success ?: return@LaunchedEffect
-        val image = success.result.image
-        if (image.width > 0) {
-            imageAspect = image.height.toFloat() / image.width.toFloat()
-        }
-    }
-
-    // 图片始终居中显示；缩放与平移都不做边界限制，用户可以自由拖到任意位置
-
+    // 比屏幕矮就居中；比屏幕高（长图 / 长截图）就顶端对齐，从第一屏开始看
+    val fitsScreen = content.height > 0 && content.height <= container.height
 
     Box(
-        // 居中：默认左上对齐会把横图顶到屏幕最上面
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (fitsScreen) Alignment.Center else Alignment.TopCenter,
         modifier = modifier
             .fillMaxSize()
             .onSizeChanged { container = it }
@@ -122,7 +115,7 @@ internal fun ZoomableImagePage(
                         val zoomChange = event.calculateZoom()
                         val panChange = event.calculatePan()
                         // 双指缩放 + 单指自由拖动（不限制方向，也不强制撑满宽度）。
-                        // 单指时 zoomChange=1、ancher 项互相抵消，等价于纯平移。
+                        // 单指时 zoomChange=1、anchor 项互相抵消，等价于纯平移。
                         val nextScale =
                             (scale * zoomChange).coerceIn(MIN_IMAGE_SCALE, MAX_IMAGE_SCALE)
                         val center = Offset(size.width / 2f, size.height / 2f)
@@ -133,35 +126,81 @@ internal fun ZoomableImagePage(
                         event.changes.forEach { it.consume() }
                     }
                 }
-            }
+            },
     ) {
-        // 比例未知时给个加载指示；拿到尺寸后再按屏幕等宽布局
-        if (imageAspect <= 0f) {
-            androidx.compose.material3.CircularProgressIndicator(
-                color = androidx.compose.ui.graphics.Color.White,
-                modifier = Modifier.align(androidx.compose.ui.Alignment.Center),
-            )
-        } else if (container.width > 0) {
-            AsyncImage(
-                model = model,
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .requiredHeight(with(density) { baseHeightPx.toDp() })
-                    .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
-                onSuccess = { state ->
-                    val image = state.result.image
-                    if (image.width > 0) {
-                        imageAspect = image.height.toFloat() / image.width.toFloat()
-                    }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 关键：解除父容器的屏高限制，图片高度直接由「宽度 + 原图比例」撑出来。
+                // 旧实现要先用一个单独的不限尺寸请求拿到宽高比、再按比例给高度，
+                // 比例信号一旦没回传（大图、解码异常、状态漏传）页面就只会一直转圈，
+                // 现在展示不再依赖宽高比，加载成功就一定能画出来。
+                .wrapContentHeight(unbounded = true)
+                .onSizeChanged { content = it }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
                 },
+        ) {
+            // reloadKey 变化 → 组合重建 → AsyncImage 重新发起请求（失败重试用）
+            key(reloadKey) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = null,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
+                    onLoading = { loading = true },
+                    onSuccess = {
+                        loading = false
+                        errorText = null
+                    },
+                    onError = { state ->
+                        loading = false
+                        errorText = state.result.throwable.message ?: "图片加载失败"
+                    },
+                )
+            }
+        }
+
+        // 转圈只在真正加载时出现；画出来之后立刻消失
+        if (loading) {
+            CircularProgressIndicator(
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center),
             )
+        }
+
+        // 失败时给错误与重试，而不是让用户对着转圈猜（以前就是无限转圈）
+        errorText?.let { message ->
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+            ) {
+                Text(
+                    text = "图片加载失败",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = message,
+                    color = Color.White.copy(alpha = 0.7f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(
+                    onClick = {
+                        errorText = null
+                        loading = true
+                        reloadKey += 1
+                    },
+                ) {
+                    Text("点按重试", color = Color.White)
+                }
+            }
         }
     }
 }

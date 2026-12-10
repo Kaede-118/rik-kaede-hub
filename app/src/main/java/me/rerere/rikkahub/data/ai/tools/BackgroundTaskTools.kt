@@ -18,6 +18,9 @@ import kotlin.uuid.Uuid
  * 与 DSH 的 job 工具对齐——bg_start 立即返回 id，bg_wait 最多等一小段时间，
  * 超时后模型可以先去干别的再回来等；任务结束也会自动注入本会话并继续生成。
  */
+/** 后台任务结果注入用的工具名：历史里表现为一条工具条气泡，请求期转成 system 文本 */
+const val BACKGROUND_TASK_TOOL_NAME = "background_task"
+
 fun createBackgroundTaskTools(
     manager: BackgroundTaskManager,
     conversationId: Uuid,
@@ -37,19 +40,23 @@ fun createBackgroundTaskTools(
                     put("type", stringSchema("shell or agent"))
                     put("command", stringSchema("Shell command when type=shell, e.g. 'ls -la /sdcard/Download'"))
                     put("prompt", stringSchema("Complete instructions for the sub-agent when type=agent"))
-                    put("title", stringSchema("Optional short name shown to the user"))
+                    put("title", stringSchema(
+                        "Short name of this task, shown as the tool row title. " +
+                            "Use a concrete noun phrase within 24 characters, e.g. '跑一遍单元测试' or '整理 Downloads'. Required."
+                    ))
                     put("context", stringSchema("For type=agent: none (default, standalone subtask) or recent (also pass the last 12 messages of this conversation)"))
-                    put("note", stringSchema("One short sentence shown to the user about what this task does. Required."))
                 },
-                required = listOf("type", "note")
+                required = listOf("type", "title")
             )
         },
         execute = { args ->
             val type = args.string("type").lowercase()
-            // note 是给用户看的说明，没填 title 时也拿它当任务名
-            val note = args.string("note")
-            val title = (args.jsonObject["title"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: note.take(60)
+            // title 就是任务名：既是工具条标题，也是后台任务列表里显示的名字
+            // （以前 note 和 title 语义重复，2026-12-11 合并成 title）
+            val title = args.string("title").trim()
+                .ifBlank { args.string("command").trim() }
+                .ifBlank { args.string("prompt").trim() }
+                .take(60)
             val id = when (type) {
                 "shell" -> manager.startShell(conversationId, args.string("command"), title)
                 "agent" -> manager.startAgent(
@@ -63,7 +70,7 @@ fun createBackgroundTaskTools(
             toolOutput {
                 put("task_id", id)
                 put("status", "RUNNING")
-                put("note", note)
+                put("title", title)
                 put("message", "后台任务已启动，可以用 bg_wait 取结果；等待超时不会取消任务。")
             }
         }
@@ -85,14 +92,18 @@ fun createBackgroundTaskTools(
                         put("type", "integer")
                         put("description", "Max wait in milliseconds (1000-600000, default 60000)")
                     })
-                    put("note", stringSchema("One short sentence shown to the user about what you are waiting for. Required."))
+                    put("title", stringSchema(
+                        "Short title of this wait, shown as the tool row title. " +
+                            "One sentence about what you are waiting for, e.g. '等单元测试跑完'. Required."
+                    ))
                 },
-                required = listOf("id", "note")
+                required = listOf("id", "title")
             )
         },
         execute = { args ->
             val id = args.string("id")
-            val note = args.string("note")
+            // 和 bg_start 一样用 title：等待说明就是工具条标题
+            val title = args.string("title").trim()
             val timeout = (args.jsonObject["timeout_ms"] as? JsonPrimitive)?.content?.toLongOrNull()
                 ?: 60_000L
             // 等待点同时监听「用户插话」：用户一发消息就结束等待并中性返回，
@@ -108,7 +119,7 @@ fun createBackgroundTaskTools(
             }
             toolOutput {
                 put("task_id", id)
-                put("note", note)
+                put("title", title)
                 put("finished", outcome == BackgroundTaskManager.WaitOutcome.Finished)
                 put("status", task?.status ?: "UNKNOWN")
                 put("message", message)

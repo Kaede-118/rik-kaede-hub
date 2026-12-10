@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -24,6 +25,15 @@ import me.rerere.rikkahub.ui.components.ui.AutoAIIcon
 import me.rerere.rikkahub.ui.components.ui.ThemedAvatarFrame
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.context.LocalSettings
+/**
+ * 替换消息左侧（助手侧）头像。
+ *
+ * 中转站里的「电脑发来的」是合成出来的 ASSISTANT 消息：没有 model、没有 assistant、
+ * 也没有 name，[ChatMessageAssistantAvatar] 会直接 return，左侧就空着。
+ * 谁需要自定义（比如给电脑画一个黑白电脑图标），在外面 provide 这个 Local 即可。
+ */
+val LocalAssistantAvatarOverride = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+
 @Composable
 fun ChatMessageUserAvatar(
     message: UIMessage,
@@ -152,6 +162,11 @@ fun ChatMessageAssistantAvatar(
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = settings.displaySetting.useAssistantAvatar || assistant?.useAssistantAvatar == true
     if (message.role != MessageRole.ASSISTANT) return
+    // 外部指定了头像（中转站的电脑侧）就直接用它，不再受 model/assistant 是否为空的限制
+    LocalAssistantAvatarOverride.current?.let { custom ->
+        custom()
+        return
+    }
     // 助手信息存在就画头像：插话等路径产生的消息可能暂时没有 modelId，
     // 但会话的助手是确定的，不能因此把头像和名字一起吞掉
     if (!(model != null || useAssistantAvatar || assistant != null || !message.name.isNullOrBlank())) return

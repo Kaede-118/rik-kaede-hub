@@ -165,7 +165,7 @@ fun toolDisplayName(toolName: String, arguments: JsonElement? = null): String {
         "device_toolbox" -> deviceToolboxLabel(arguments)
         // 后台任务：工具条上直接显示任务名，用户不用点开才知道跑的是什么
         "bg_start" -> taskTitleLabel(arguments)
-        "bg_wait" -> noteLabel(arguments)
+        "bg_wait" -> waitTitleLabel(arguments)
         else -> null
     }
     return action?.let { "$base · $it" } ?: base
@@ -181,19 +181,26 @@ fun toolDisplayName(toolName: String, input: String?): String {
     return toolDisplayName(toolName, arguments)
 }
 
-/** bg_start 的工具条名字：优先任务标题，其次命令或提示词的首行（截断到 24 字） */
+/** 取参数里的单个字符串字段（去空白，空串当没有） */
+private fun JsonObject.text(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+
+/**
+ * bg_start 的工具条名字：任务标题 → 旧记录的 note → 命令 → 提示词（截断到 24 字）。
+ *
+ * note 是 2026-12-11 之前的老字段（和 title 语义重复，已合并成 title）；
+ * 这里保留回退只是为了让历史对话里的工具条仍然显示得出名字。
+ */
 private fun taskTitleLabel(arguments: JsonElement): String? {
     val obj = arguments as? JsonObject ?: return null
-    fun field(key: String): String? =
-        (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-    val raw = field("title") ?: field("command") ?: field("prompt") ?: return null
+    val raw = obj.text("title") ?: obj.text("note") ?: obj.text("command") ?: obj.text("prompt") ?: return null
     return raw.lineSequence().firstOrNull()?.take(24)?.takeIf { it.isNotBlank() }
 }
 
-/** bg_* 工具的 note 参数：模型写给用户看的一句话，直接当工具条名字 */
-private fun noteLabel(arguments: JsonElement): String? {
+/** bg_wait 的工具条名字：等待说明（title，旧记录回退 note），截断到 24 字 */
+private fun waitTitleLabel(arguments: JsonElement): String? {
     val obj = arguments as? JsonObject ?: return null
-    return (obj["note"] as? JsonPrimitive)?.contentOrNull?.trim()?.take(24)?.takeIf { it.isNotBlank() }
+    return (obj.text("title") ?: obj.text("note"))?.take(24)
 }
 
 private fun baseToolDisplayName(toolName: String): String {

@@ -147,16 +147,18 @@ export function ReasoningStepPart({
 
   React.useEffect(() => {
     setPreviewIndex(0);
-    if (!loading || previewLinesRef.current.length <= 1) return;
+    if (!loading) return;
+    // 不能因为「当前只有一行」就不启动定时器：流式刚开始往往只有一行，
+    // 之后才不断换行，提前 return 会让预览永远停在第一行（手机上没这个判断）。
     let index = 0;
-    const firstTimer = window.setTimeout(() => {
-      index = (index + 1) % previewLinesRef.current.length;
+    const advance = () => {
+      const size = previewLinesRef.current.length;
+      if (size <= 1) return;
+      index = (index + 1) % size;
       setPreviewIndex(index);
-    }, 2000);
-    const stepTimer = window.setInterval(() => {
-      index = (index + 1) % previewLinesRef.current.length;
-      setPreviewIndex(index);
-    }, 500);
+    };
+    const firstTimer = window.setTimeout(advance, 2000);
+    const stepTimer = window.setInterval(advance, 500);
     return () => {
       window.clearTimeout(firstTimer);
       window.clearInterval(stepTimer);

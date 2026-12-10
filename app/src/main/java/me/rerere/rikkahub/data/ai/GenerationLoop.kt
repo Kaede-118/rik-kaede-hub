@@ -61,6 +61,7 @@ import me.rerere.rikkahub.data.memory.MemoryNote
 import me.rerere.rikkahub.data.service.CacheKeepaliveScheduler
 import me.rerere.rikkahub.data.service.CacheKeepaliveStore
 import me.rerere.rikkahub.data.ai.debug.RequestSnapshotStore
+import me.rerere.rikkahub.data.ai.tools.BACKGROUND_TASK_TOOL_NAME
 import me.rerere.rikkahub.data.ai.tools.LAN_MESSAGE_TOOL_NAME
 import me.rerere.rikkahub.utils.toQuotePreview
 import me.rerere.rikkahub.data.ai.tools.buildMemoryTools
@@ -1822,14 +1823,18 @@ private fun List<UIMessage>.withInjectedToolText(): List<UIMessage> = map { mess
     if (message.role != MessageRole.TOOL) return@map message
     if (message.parts.any { it is UIMessagePart.ToolResult }) return@map message
     val injected = message.parts.filterIsInstance<UIMessagePart.Tool>()
-        .filter { it.toolName == LAN_MESSAGE_TOOL_NAME }
+        .filter { it.toolName == LAN_MESSAGE_TOOL_NAME || it.toolName == BACKGROUND_TASK_TOOL_NAME }
     if (injected.isEmpty()) return@map message
     val text = injected
         .flatMap { tool -> tool.output.filterIsInstance<UIMessagePart.Text>() }
         .joinToString("\n\n") { it.text }
         .trim()
     if (text.isEmpty()) message
-    else message.copy(role = MessageRole.USER, parts = listOf(UIMessagePart.Text(text)))
+    else {
+        // 注入型内容统一用 SYSTEM：身份清楚，不会被模型当成用户自己说的话
+        // （lan_message 正文自带「【来自 DSH 的小结推送】来源：…」，后台任务自带「【系统事件】」）
+        message.copy(role = MessageRole.SYSTEM, parts = listOf(UIMessagePart.Text(text)))
+    }
 }
 
 private fun List<UIMessage>.withQuoteBlocks(allMessages: List<UIMessage>): List<UIMessage> = map { message ->

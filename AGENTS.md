@@ -104,6 +104,26 @@ adb shell monkey -p me.rerere.rikkahub.huadeng.local -c android.intent.category.
 - 构建/安装前仍须经小枫明确同意；Room 实体改动走两阶段构建（见上）。
 
 
+## 后台任务（bg_*，手机端与 DSH 两端都有）
+
+**写文档、做设计时不要假设「只有 DSH 有后台任务」**：本仓库手机端自己就有一套，与 DSH 的 job 工具一一对齐，
+命名和行为要保持两边能对上。
+
+| 工具 | 作用 |
+|---|---|
+| bg_start | 派活，立即返回 id。type=shell 走 `sh -c`；type=agent 交给子代理跑一次完整生成 |
+| bg_wait | 最多等一小段时间，超时先干别的再回来等 |
+| bg_status | 查状态 |
+| bg_log | 读运行日志 |
+| bg_result | 取完整结果 |
+| bg_cancel | 取消 |
+| bg_list | 列出本会话的后台任务 |
+
+- 实现在 `app/src/main/java/me/rerere/rikkahub/data/ai/tools/BackgroundTaskTools.kt`（工具定义）与
+  `data/ai/tasks/BackgroundTaskManager.kt`（调度）；聊天页有 `ui/pages/chat/BackgroundTaskIndicator.kt` 指示器。
+- 任务跑完会自动注入本会话并继续生成；注入内容必须带**身份标记**（说明这是后台任务结果，不是用户发言），
+  完整输出走 `bg_result` 取——这条对 DSH 侧同样适用。
+
 ## Module Structure
 
 - **app**: Main application module with UI, ViewModels, and core logic

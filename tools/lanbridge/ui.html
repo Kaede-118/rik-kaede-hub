@@ -24,17 +24,64 @@
   header .peer { font-size: 11px; color: var(--muted); margin-top: 2px; }
   #list { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
   .day { text-align: center; color: var(--muted); font-size: 11px; margin: 6px 0; }
-  .row { display: flex; }
+  .row { display: flex; align-items: flex-start; gap: 8px; }
   .row.sent { justify-content: flex-end; }
+  /* 两侧头像：电脑用 🖥️、手机用 📱，统一压成黑白，别抢气泡内容 */
+  .avatar {
+    flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    background: #232936; border: 1px solid var(--line); font-size: 15px;
+    font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+    filter: grayscale(1); user-select: none;
+  }
   .bubble {
     max-width: 78%; border-radius: 14px; padding: 8px 10px; background: var(--recv);
   }
   .row.sent .bubble { background: var(--sent); }
-  .meta { font-size: 11px; color: var(--accent); display: flex; gap: 6px; }
+  .meta { font-size: 11px; color: var(--accent); display: flex; gap: 6px; align-items: center; }
+
   .row.sent .meta { color: #9dc4ff; }
   .file { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
   .file .name { word-break: break-all; }
   .file .size, .status { font-size: 11px; color: var(--muted); }
+  /* 图片记录：气泡里先给缩略图，点一下用系统看图器打开 */
+  .thumb {
+    display: block; margin-top: 4px; max-width: 240px; max-height: 220px;
+    border-radius: 10px; background: #171b23; object-fit: cover; cursor: pointer;
+  }
+  .thumb.broken { display: none; }
+  /* 文本气泡底部的复制按钮：图标按钮，不是文字 */
+  .copy {
+    margin-top: 6px; width: 24px; height: 22px; padding: 0; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--muted); background: rgba(255, 255, 255, 0.07);
+    border: 1px solid var(--line); border-radius: 6px;
+  }
+  .copy:hover { color: var(--fg); background: rgba(255, 255, 255, 0.12); }
+  .copy.done { color: #7fd6a2; border-color: #3f6b52; }
+  .copy svg { width: 12px; height: 12px; }
+  /* 自绘右键菜单：接管浏览器默认菜单 */
+  #ctxmenu {
+    position: fixed; z-index: 20; display: none; min-width: 148px; padding: 4px;
+    background: #1b2029; border: 1px solid var(--line); border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  #ctxmenu.show { display: block; }
+  #ctxmenu button {
+    display: block; width: 100%; text-align: left; padding: 7px 10px;
+    border: none; border-radius: 7px; background: transparent; color: var(--fg); font-size: 13px;
+  }
+  #ctxmenu button:hover { background: #2b3242; }
+  #ctxmenu button.danger { color: #ff7b7b; }
+  #ctxmenu button:disabled { color: #5b6270; cursor: default; background: transparent; }
+  /* 多选：选中的气泡描边 + 底部操作条 */
+  .row.selected .bubble { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #selbar {
+    display: none; gap: 8px; align-items: center; padding: 8px 12px;
+    border-top: 1px solid var(--line); background: #141922; font-size: 12px;
+  }
+  #selbar.show { display: flex; }
+  #selbar .count { color: var(--accent); margin-right: auto; }
   .status.err { color: #ff6b6b; }
   .bar { height: 3px; background: #2b3240; border-radius: 2px; margin-top: 6px; overflow: hidden; }
   .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
@@ -68,6 +115,13 @@
   <input id="text" type="text" placeholder="发文字给手机">
   <button id="send">发送</button>
 </footer>
+<div id="selbar">
+  <span class="count" id="selCount">已选 0 项</span>
+  <button id="selAll">全选</button>
+  <button id="selDelete" style="color:#ff7b7b">删除</button>
+  <button id="selCancel">取消</button>
+</div>
+<div id="ctxmenu"></div>
 <script>
 const list = document.getElementById("list");
 const peerEl = document.getElementById("peer");
@@ -84,7 +138,19 @@ function sizeText(n) {
   return (n / 1024 / 1024).toFixed(1) + " MB";
 }
 
+// 上一次渲染的内容签名：内容没变就不重绘
+// （每秒轮询都会拿到同样的记录，重绘 innerHTML 会让缩略图反复重载、还会把滚动位置顶回去）
+let lastSig = "";
+
+// 复制按钮要靠 id 找回原文，渲染时顺手存一份
+const recordsById = new Map();
+
 function render(records) {
+  const sig = JSON.stringify(records.map(r => [r.id, r.status, Math.round((r.progress || 0) * 100), r.fileName, r.error]));
+  if (sig === lastSig) return;
+  lastSig = sig;
+  recordsById.clear();
+  records.forEach(r => recordsById.set(r.id, r));
   const byDay = new Map();
   // 时间正序：旧的在上，新的在下（和手机一致）
   records.slice().sort((a, b) => a.createdAtMs - b.createdAtMs).forEach(r => {
@@ -104,7 +170,13 @@ function render(records) {
       if (r.kind === "TEXT") {
         body = '<div class="name">' + esc(r.text) + "</div>";
       } else {
-        body = '<div class="file"><div><div class="name">' + esc(r.fileName) + "</div>" +
+        const isImage = /\.(jpe?g|png|gif|webp|bmp|heic)$/i.test(r.fileName || "");
+        // 图片先给缩略图（浏览器直接拉 /api/file，同一张只下一次），文件名/大小留在下面
+        const thumb = isImage
+          ? '<img class="thumb" src="/api/file?name=' + encodeURIComponent(r.fileName) + '"' +
+            ' data-name="' + esc(r.fileName) + '" loading="lazy" alt="">'
+          : "";
+        body = thumb + '<div class="file"><div><div class="name">' + esc(r.fileName) + "</div>" +
                '<div class="size">' + sizeText(r.sizeBytes) + "</div></div></div>";
       }
       let status = "";
@@ -115,12 +187,23 @@ function render(records) {
       } else {
         status = '<div class="status">已送达</div>';
       }
+      // 文本才有复制按钮（文件/图片没有「文本」可复制）
+      const copyBtn = r.kind === "TEXT"
+        ? '<button class="copy" data-id="' + esc(r.id) + '" title="复制" aria-label="复制">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/></svg></button>'
+        : "";
+      // 两侧头像：手机发来的在左（📱），电脑发出的在右（🖥️）
+      const avatar = '<div class="avatar">' + (sent ? "🖥️" : "📱") + "</div>";
       html.push(
-        '<div class="row ' + (sent ? "sent" : "recv") + '">' +
+        '<div class="row ' + (sent ? "sent" : "recv") + '" data-id="' + esc(r.id) + '">' +
+          (sent ? "" : avatar) +
           '<div class="bubble">' +
-            '<div class="meta"><span>' + (sent ? "手机" : esc(r.peerLabel || "电脑")) + "</span><span>" + time + "</span></div>" +
-            body + status +
+            // 发送方：本页 sent 是电脑发出，其余是手机发来
+            '<div class="meta"><span>' + (sent ? "电脑" : "手机") + "</span><span>" + time + "</span></div>" +
+            body + status + copyBtn +
           "</div>" +
+          (sent ? avatar : "") +
         "</div>"
       );
     }
@@ -135,6 +218,7 @@ async function poll() {
       fetch("/api/transfer/records").then(r => r.json()),
     ]);
     peerEl.textContent = status.peerUrl ? "手机：" + status.peerUrl : "手机还没报到";
+    downloadsPath = status.downloads || downloadsPath;
     render(records);
     const newest = records[0]?.id ?? null;
     if (newest !== lastId) {
@@ -168,6 +252,229 @@ document.getElementById("pickFile").onchange = async (e) => {
 };
 
 document.getElementById("openDir").onclick = () => fetch("/api/open/downloads", { method: "POST" });
+
+// ---- 文件操作：点图开系统看图器，右键出「复制 / 多选 / 打开文件夹 / 另存为 / 删除」
+const ctxmenu = document.getElementById("ctxmenu");
+const selbar = document.getElementById("selbar");
+const selCountEl = document.getElementById("selCount");
+const IMAGE_EXT = /\.(jpe?g|png|gif|webp|bmp|heic)$/i;
+let selecting = false;
+const selected = new Set();
+let downloadsPath = "";   // 接收目录，用于「复制路径」
+
+/** 记录对应的电脑侧绝对路径 */
+function pathOf(record) {
+  const name = record.fileName || "";
+  if (!downloadsPath) return name;
+  return downloadsPath.replace(/[\\/]+$/, "") + "\\" + name;
+}
+
+/** 写剪贴板：优先 Clipboard API（127.0.0.1 属于安全上下文），老环境退回 execCommand */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (err) {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+/** 把图片本身放进剪贴板（不是路径）：非 PNG 先转成 PNG，Chrome 只认 image/png */
+async function copyImage(name) {
+  const res = await fetch("/api/file?name=" + encodeURIComponent(name));
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const blob = await res.blob();
+  let png = blob;
+  if (blob.type !== "image/png") {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d").drawImage(bitmap, 0, 0);
+    png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (bitmap.close) bitmap.close();
+  }
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
+/** 复制一条记录：文本抄内容、图片抄图、其它抄路径 */
+async function copyRecord(record) {
+  try {
+    if (record.kind === "TEXT") return await copyText(record.text || "");
+    if (IMAGE_EXT.test(record.fileName || "")) return await copyImage(record.fileName);
+    return await copyText(pathOf(record));
+  } catch (err) {
+    // 剪贴板被拒或图片太大：退回复制路径，至少还能拿去用
+    return await copyText(pathOf(record));
+  }
+}
+
+/** 打开系统默认程序 / 在资源管理器里定位 */
+async function callOpen(kind, record) {
+  await fetch("/api/open/" + kind, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: record.fileName }),
+  });
+}
+
+/** 另存为：优先系统保存对话框（File System Access API），不支持就用普通下载 */
+async function saveAs(record) {
+  const name = record.fileName || "file";
+  const url = "/api/file?name=" + encodeURIComponent(name);
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await window.showSaveFilePicker({ suggestedName: name });
+      const writable = await handle.createWritable();
+      await writable.write(await (await fetch(url)).blob());
+      await writable.close();
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;   // 用户在对话框里点了取消
+    }
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+}
+
+/** 删除记录（连同文件，电脑侧走回收站） */
+async function deleteRecords(records) {
+  const list0 = records.filter(Boolean);
+  if (!list0.length) return;
+  const preview = list0.slice(0, 3).map(r => r.fileName || r.text || "").join("\n");
+  const more = list0.length > 3 ? "\n…等 " + list0.length + " 条" : "";
+  if (!confirm("删除 " + list0.length + " 条记录？文件会一起删掉（回收站可找回）。\n\n" + preview + more)) return;
+  for (const record of list0) {
+    await fetch("/api/transfer/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: record.fileName || "", id: record.id }),
+    });
+  }
+  setSelecting(false);
+  lastSig = "";      // 强制重绘：记录变了要立刻反映出来
+  poll();
+}
+
+// ---- 多选
+function updateSelCount() {
+  selCountEl.textContent = "已选 " + selected.size + " 项";
+}
+function setSelecting(on) {
+  selecting = on;
+  selbar.classList.toggle("show", on);
+  if (!on) {
+    selected.clear();
+    document.querySelectorAll(".row.selected").forEach(el => el.classList.remove("selected"));
+    updateSelCount();
+  }
+}
+function toggleSelected(row) {
+  const id = row.dataset.id;
+  if (!id) return;
+  if (selected.has(id)) {
+    selected.delete(id);
+    row.classList.remove("selected");
+  } else {
+    selected.add(id);
+    row.classList.add("selected");
+  }
+  updateSelCount();
+}
+document.getElementById("selCancel").onclick = () => setSelecting(false);
+document.getElementById("selAll").onclick = () => {
+  list.querySelectorAll(".row[data-id]").forEach((row) => {
+    selected.add(row.dataset.id);
+    row.classList.add("selected");
+  });
+  updateSelCount();
+};
+document.getElementById("selDelete").onclick = () => {
+  deleteRecords([...selected].map(id => recordsById.get(id)));
+};
+
+// ---- 右键菜单
+function hideMenu() { ctxmenu.classList.remove("show"); }
+
+function showMenu(x, y, record) {
+  const isFile = record.kind !== "TEXT";
+  const items = [
+    { label: "复制", run: () => copyRecord(record) },
+    { label: "多选", run: () => setSelecting(true) },
+  ];
+  if (isFile) items.push({ label: "打开文件夹", run: () => callOpen("reveal", record) });
+  if (isFile) items.push({ label: "另存为…", run: () => saveAs(record) });
+  items.push({ label: "删除", danger: true, run: () => deleteRecords([record]) });
+
+  ctxmenu.innerHTML = "";
+  items.forEach((item) => {
+    const button = document.createElement("button");
+    button.textContent = item.label;
+    if (item.danger) button.className = "danger";
+    button.onclick = () => { hideMenu(); item.run(); };
+    ctxmenu.appendChild(button);
+  });
+  ctxmenu.classList.add("show");
+  // 贴着鼠标显示，但不能跑出窗口
+  const box = ctxmenu.getBoundingClientRect();
+  ctxmenu.style.left = Math.max(4, Math.min(x, window.innerWidth - box.width - 8)) + "px";
+  ctxmenu.style.top = Math.max(4, Math.min(y, window.innerHeight - box.height - 8)) + "px";
+}
+
+list.addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".row[data-id]");
+  e.preventDefault();               // 接管浏览器默认菜单
+  const record = row ? recordsById.get(row.dataset.id) : null;
+  if (!record) { hideMenu(); return; }
+  showMenu(e.clientX, e.clientY, record);
+});
+document.addEventListener("click", (e) => {
+  if (!ctxmenu.contains(e.target)) hideMenu();
+});
+list.addEventListener("scroll", hideMenu);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { hideMenu(); setSelecting(false); }
+});
+
+// ---- 列表里的点击：图片开系统看图器 / 多选时切换选中 / 文本复制按钮
+list.addEventListener("click", async (e) => {
+  const copyBtn = e.target.closest("button.copy");
+  if (copyBtn) {
+    const record = recordsById.get(copyBtn.dataset.id);
+    if (record && (await copyText(record.text || ""))) {
+      copyBtn.classList.add("done");
+      copyBtn.title = "已复制";
+      setTimeout(() => {
+        copyBtn.classList.remove("done");
+        copyBtn.title = "复制";
+      }, 1200);
+    }
+    return;
+  }
+  const row = e.target.closest(".row[data-id]");
+  if (selecting && row) { toggleSelected(row); return; }
+  const thumb = e.target.closest("img.thumb");
+  if (thumb && row) {
+    const record = recordsById.get(row.dataset.id);
+    if (record) await callOpen("file", record);
+  }
+});
+
+// 文件已删除/挪走时浏览器会给个碎图标，直接藏起来，别破坏排版
+list.addEventListener("error", (e) => {
+  const img = e.target;
+  if (img instanceof HTMLImageElement && img.classList.contains("thumb")) img.classList.add("broken");
+}, true);
 
 // ---- 拖拽发送：把文件拖进窗口就直接发给手机
 async function sendFiles(files) {

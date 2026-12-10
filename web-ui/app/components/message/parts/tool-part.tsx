@@ -45,6 +45,9 @@ import { AudioPart as AudioPartRenderer } from "./audio-part";
 import { ImagePart as ImagePartRenderer } from "./image-part";
 import { VideoPart as VideoPartRenderer } from "./video-part";
 
+/** 工具条展开后的最短展示时间：到点且后面已有新步骤才自动收起，避免「一闪而过」 */
+const TOOL_MIN_VISIBLE_MS = 2000;
+
 interface ToolPartProps {
   tool: UIToolPart;
   loading?: boolean;
@@ -163,16 +166,17 @@ export function getToolTitle(
 
   if (toolName === TOOL_NAMES.ASK_USER) return t("tool_part.ask_user_title");
 
-  // 后台任务：工具条上直接显示任务名或等待说明，不用点开才知道跑的是什么
-  if (toolName === "bg_start" || toolName === "bg_wait") {
-    const note = getStringField(args, "note")?.trim();
-    if (note) {
-      return toolDisplayName(toolName, args, language) + " · " + note.slice(0, 24);
+  // 后台任务：note 与 title 语义重复，已合并成 title（旧记录只有 note，这里回退兼容）
+  if (toolName === "bg_wait") {
+    const waitTitle = (getStringField(args, "title") ?? getStringField(args, "note"))?.trim();
+    if (waitTitle) {
+      return toolDisplayName(toolName, args, language) + " · " + waitTitle.slice(0, 24);
     }
   }
   if (toolName === "bg_start") {
     const raw =
       getStringField(args, "title") ??
+      getStringField(args, "note") ??
       getStringField(args, "command") ??
       getStringField(args, "prompt") ??
       "";
@@ -508,6 +512,20 @@ export function ToolPart({
   const isMobile = useIsMobile();
   const [expanded, setExpanded] = React.useState(true);
   const [drawerOpen, setDrawerOpen] = React.useState(false);
+
+  // 自动收起：后面又来新步骤（isLast === false）时，至少完整显示 [MIN_VISIBLE_MS] 再收起。
+  // 否则一串工具会把输入输出全铺开，正文被一路往下推；最后一步保持展开，
+  // 等正文出现、整条思考链收成摘要时统一收。
+  const expandedSinceRef = React.useRef(Date.now());
+  React.useEffect(() => {
+    if (isLast !== false) return;
+    const elapsed = Date.now() - expandedSinceRef.current;
+    const timer = window.setTimeout(
+      () => setExpanded(false),
+      Math.max(0, TOOL_MIN_VISIBLE_MS - elapsed),
+    );
+    return () => window.clearTimeout(timer);
+  }, [isLast]);
 
   const args = React.useMemo(() => safeJsonParse(tool.input), [tool.input]);
 

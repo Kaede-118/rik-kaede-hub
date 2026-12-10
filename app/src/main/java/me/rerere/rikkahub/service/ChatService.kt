@@ -1022,7 +1022,12 @@ private val database: AppDatabase by lazy {
     }
 
     /**
-     * 后台任务结束：把结果作为一条 TOOL 消息追加到会话，然后让模型接着生成。
+     * 后台任务结束：把结果作为一条 **system 事件消息**追加到会话，然后让模型接着生成。
+     *
+     * 角色必须用 SYSTEM：
+     * - TOOL 角色要求带 tool_call_id，注入的调用历史里没有真实调用，会被中转站当成空结果；
+     * - ASSISTANT 角色会把工具 part 展开成一次凭空多出来的「assistant(tool_calls)」空回合。
+     * SYSTEM + 工具 part：界面照旧显示工具条气泡，请求里则是一段带身份的 system 正文。
      *
      * 如果当前正在生成，先等这一轮结束再注入，避免打断正在进行的回复。
      */
@@ -1054,13 +1059,17 @@ private val database: AppDatabase by lazy {
                     output = listOf(UIMessagePart.Text(text.take(8000))),
                     finishedAt = kotlin.time.Clock.System.now(),
                 )
+                // 历史里用 TOOL 角色：界面上它就是一条工具条气泡（要能看见）。
+                // 组装请求时 GenerationLoop.withInjectedToolText() 会把这种「没有对应 tool_call 的
+                // 孤立注入」转成带身份的 SYSTEM 文本，避免模型看到空的 role=tool / 空回合。
+                val notice = UIMessage(
+                    role = MessageRole.TOOL,
+                    parts = listOf(toolPart),
+                )
                 saveConversation(
                     conversationId,
                     currentConversation.copy(
-                        messageNodes = currentConversation.messageNodes + UIMessage(
-                            role = MessageRole.TOOL,
-                            parts = listOf(toolPart),
-                        ).toMessageNode(),
+                        messageNodes = currentConversation.messageNodes + notice.toMessageNode(),
                     ),
                 )
                 // 注入后立刻让模型接着生成（本轮若已结束，这一步会正常开新一轮）

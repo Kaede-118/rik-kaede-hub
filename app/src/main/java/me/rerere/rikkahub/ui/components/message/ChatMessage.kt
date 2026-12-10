@@ -780,8 +780,6 @@ private fun List<UIMessagePart>.toChatSegments(): List<ChatSegment> =
             is MessagePartBlock.LanMessageBlock -> listOf(ChatSegment.Content(block.tool, block.index))
             is MessagePartBlock.ThinkingBlock -> buildList<ChatSegment> {
                 val rest = mutableListOf<ThinkingStep>()
-                // 后台任务工具带了 note：那是模型写给用户看的说明，单独成段当正文，
-                // 否则整条消息只剩折叠的工具条，看上去是空的
                 block.steps.forEach { step ->
                     val tool = (step as? ThinkingStep.ToolStep)?.tool
                     // 提问必须一直可见，不能被折叠：抽出来单独成段
@@ -790,23 +788,14 @@ private fun List<UIMessagePart>.toChatSegments(): List<ChatSegment> =
                         return@forEach
                     }
                     rest.add(step)
-                    val note = tool?.backgroundTaskNote()
-                    if (note != null) {
-                        add(ChatSegment.Content(UIMessagePart.Text(note), block.steps.indexOf(step)))
-                    }
                 }
+                // 注意：bg_start / bg_wait 的 note **不要**再单独成段。
+                // 它是工具入参里的说明字段，已经由 ToolDisplayNames 当作工具条小标题显示；
+                // 以前这里额外拼一段正文，会排到工具容器外面，看着像助手连发了好几条。
                 if (rest.isNotEmpty()) add(ChatSegment.Tools(rest))
             }
         }
     }
-
-/** bg_start / bg_wait 的 note：模型写给用户看的一句话说明 */
-private fun UIMessagePart.Tool.backgroundTaskNote(): String? {
-    if (toolName != "bg_start" && toolName != "bg_wait") return null
-    return runCatching {
-        inputAsJson().jsonObject["note"]?.jsonPrimitive?.content
-    }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-}
 
 /** 一行摘要文本：思考（×N）· 工具名 ×N，按出现顺序 */
 private fun summarizeThinkingSteps(steps: List<ThinkingStep>, loading: Boolean): String {

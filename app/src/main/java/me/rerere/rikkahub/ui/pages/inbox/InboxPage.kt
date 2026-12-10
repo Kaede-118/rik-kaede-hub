@@ -10,8 +10,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +22,16 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,8 +49,10 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,9 +61,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,13 +75,16 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.ui.components.message.ChatMessage
+import me.rerere.rikkahub.ui.components.message.LocalAssistantAvatarOverride
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Camera01
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Image01
 import me.rerere.hugeicons.stroke.CheckmarkCircle02
+import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.transfer.MediaIndex
 import me.rerere.rikkahub.data.transfer.PeerClient
 import me.rerere.rikkahub.data.transfer.TransferDirection
 import me.rerere.rikkahub.data.transfer.TransferKind
@@ -85,6 +98,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 中转站：长得像聊天窗的直传记录页。
@@ -103,7 +117,16 @@ fun InboxPage(onBack: () -> Unit) {
     val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) { TransferStore.ensureLoaded(context) }
+    LaunchedEffect(Unit) {
+        TransferStore.ensureLoaded(context)
+        // 补扫历史文件：加媒体库登记之前收到的那些，相册里一直看不到，
+        // 打开一次中转站就顺手登记上（扫描是异步的，不阻塞界面）
+        val files = TransferStore.records.value
+            .mapNotNull { it.savedPath ?: it.sourcePath }
+            .map { File(it) }
+            .filter { it.isFile }
+        if (files.isNotEmpty()) MediaIndex.rescan(context, *files.toTypedArray())
+    }
     val records by TransferStore.records.collectAsStateWithLifecycle()
 
     var draft by remember { mutableStateOf("") }
@@ -124,6 +147,7 @@ fun InboxPage(onBack: () -> Unit) {
                     }
                 }.getOrNull()
                 if (saved != null) {
+                    MediaIndex.rescan(context, saved)
                     PeerClient.send(context, saved)
                 } else {
                     Toast.makeText(context, "读取失败：" + name, Toast.LENGTH_SHORT).show()
@@ -142,7 +166,14 @@ fun InboxPage(onBack: () -> Unit) {
     val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val file = cameraTarget
         if (ok && file != null && file.length() > 0) {
-            scope.launch { PeerClient.send(context, file, file.name) }
+            scope.launch {
+                // 相机写的是 cacheDir（相册看不见），先抄一份进下载目录再发出去
+                val saved = runCatching {
+                    file.inputStream().use { TransferStorage.saveStream(it, file.name) }
+                }.getOrNull() ?: file
+                MediaIndex.rescan(context, saved)
+                PeerClient.send(context, saved, file.name)
+            }
         }
     }
 
@@ -219,7 +250,11 @@ fun InboxPage(onBack: () -> Unit) {
                         TransferStore.remove(context, target.id)
                         if (deleteFileToo) {
                             val path = target.savedPath ?: target.sourcePath
-                            if (path != null) runCatching { File(path).delete() }
+                            if (path != null) {
+                                runCatching { File(path).delete() }
+                                // 对已删除的路径扫描一次，媒体库里不会留下打不开的缩略图
+                                MediaIndex.rescan(context, File(path))
+                            }
                             deleteFileToo = false
                         }
                         pendingDelete = null
@@ -555,25 +590,29 @@ private fun TransferMessageRow(
     val node = remember(message) { message.toMessageNode() }
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        ChatMessage(
-            node = node,
-            lastMessage = depth == 0,
-            messageDepth = depth,
-            onFork = {},
-            // 失败的那条点「重新生成」＝重传，语义正好对上
-            onRegenerate = { if (record.status == TransferStatus.FAILED) onRetry() },
-            onEdit = onOpen,
-            onShare = onCopy,
-            onDelete = onDelete,
-            onUpdate = {},
-            onImpersonate = onInject,
-            onOpenFile = onOpen,
-            onOpenFolder = onOpenFolder,
-            enableSwipeQuote = false,
-            // 中转站是只读记录：不要操作条，长按只留「复制 + 删除」
-            showActionBar = false,
-            minimalActions = true,
-        )
+        // 电脑发来的那条是合成的 ASSISTANT 消息（没有 model/assistant），
+        // 聊天页原本不会给它画头像，这里换成黑白电脑图标
+        CompositionLocalProvider(LocalAssistantAvatarOverride provides { ComputerAvatar() }) {
+            ChatMessage(
+                node = node,
+                lastMessage = depth == 0,
+                messageDepth = depth,
+                onFork = {},
+                // 失败的那条点「重新生成」＝重传，语义正好对上
+                onRegenerate = { if (record.status == TransferStatus.FAILED) onRetry() },
+                onEdit = onOpen,
+                onShare = onCopy,
+                onDelete = onDelete,
+                onUpdate = {},
+                onImpersonate = onInject,
+                onOpenFile = onOpen,
+                onOpenFolder = onOpenFolder,
+                enableSwipeQuote = false,
+                // 中转站是只读记录：不要操作条，长按只留「复制 + 删除」
+                showActionBar = false,
+                minimalActions = true,
+            )
+        }
 
         // 传输状态角标：进度 / 失败 / 已送达，跟着消息一起、按发送方贴边
         val fromPhone = record.direction == TransferDirection.SENT
@@ -610,6 +649,32 @@ private fun TransferMessageRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 )
             }
+
+            // 文本才有复制按钮：文件没有「文本」可复制，长按菜单里那条对文件是复制路径
+            if (record.kind == TransferKind.TEXT) {
+                IconButton(onClick = onCopy, modifier = Modifier.size(26.dp)) {
+                    Icon(
+                        imageVector = HugeIcons.Copy01,
+                        contentDescription = "复制",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 中转站里「电脑」这一侧的头像：深色圆底 + 黑白电脑图标 */
+@Composable
+private fun ComputerAvatar() {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.size(42.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(text = "🖥️", style = MaterialTheme.typography.titleMedium)
         }
     }
 }
@@ -668,59 +733,70 @@ private fun TransferInputBar(
     onFiles: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
-        Row(
+        // 两行：上面输入框 + 发送，下面拍照 / 图片 / 文件三个入口
+        // （入口放下面，单手打字时手指不会被图标挤到、也不会误触）
+        Column(
             // imePadding：输入法弹出时整条输入栏跟着上移，别被键盘盖住
             modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            IconButton(onClick = onCamera) {
-                Icon(HugeIcons.Camera01, contentDescription = "拍照", modifier = Modifier.size(20.dp))
-            }
-            IconButton(onClick = onImages) {
-                Icon(HugeIcons.Image01, contentDescription = "图片", modifier = Modifier.size(20.dp))
-            }
-            IconButton(onClick = onFiles) {
-                Icon(HugeIcons.File02, contentDescription = "文件", modifier = Modifier.size(20.dp))
-            }
-            // 输入区照聊天页：圆角胶囊 + 内嵌提示文字，不再是 TextField 的方块
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.weight(1f),
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.CenterStart,
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 输入区照聊天页：圆角胶囊 + 内嵌提示文字，不再是 TextField 的方块
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
-                        ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onSendText(draft) }),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { innerTextField ->
-                            if (draft.isEmpty()) {
-                                Text(
-                                    text = "发文字给电脑",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            innerTextField()
-                        },
-                    )
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = draft,
+                            onValueChange = onDraftChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSendText(draft) }),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { innerTextField ->
+                                if (draft.isEmpty()) {
+                                    Text(
+                                        text = "发文字给电脑",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                innerTextField()
+                            },
+                        )
+                    }
+                }
+                androidx.compose.material3.TextButton(
+                    onClick = { onSendText(draft) },
+                    enabled = draft.isNotBlank(),
+                ) { Text("发送") }
+            }
+
+            // 三个入口平铺整行（SpaceEvenly），不要挤在左边
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                IconButton(onClick = onCamera) {
+                    Icon(HugeIcons.Camera01, contentDescription = "拍照", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onImages) {
+                    Icon(HugeIcons.Image01, contentDescription = "图片", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onFiles) {
+                    Icon(HugeIcons.File02, contentDescription = "文件", modifier = Modifier.size(20.dp))
                 }
             }
-            androidx.compose.material3.TextButton(
-                onClick = { onSendText(draft) },
-                enabled = draft.isNotBlank(),
-            ) { Text("发送") }
         }
     }
 }

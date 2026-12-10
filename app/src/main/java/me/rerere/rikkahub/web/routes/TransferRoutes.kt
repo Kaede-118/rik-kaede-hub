@@ -20,6 +20,7 @@ import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import me.rerere.rikkahub.data.transfer.MediaIndex
 import me.rerere.rikkahub.data.transfer.TransferDirection
 import me.rerere.rikkahub.data.transfer.TransferKind
 import me.rerere.rikkahub.data.transfer.TransferRecord
@@ -73,6 +74,9 @@ fun Route.transferRoutes(context: Context) {
                     writeChannelToFile(call.receiveChannel(), name, subDir)
                 }
             } ?: throw BadRequestException("No file uploaded")
+
+            // 登记进系统媒体库：不然相册 / 文件管理器的图片分类里看不到刚收到的文件
+            MediaIndex.rescan(context, saved)
 
             TransferStore.add(
                 context,

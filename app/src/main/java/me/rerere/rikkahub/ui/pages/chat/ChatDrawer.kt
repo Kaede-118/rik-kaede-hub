@@ -391,6 +391,14 @@ fun ChatDrawerContent(
                 }
             )
 
+            // 文件中转站：放在会话列表下面、助手与角色卡上面
+            // （它和「这一场聊什么」无关，属于全局工具，贴着底部入口更顺手）
+            DrawerEntry(
+                icon = HugeIcons.Rocket01,
+                text = "中转站",
+                onClick = { navController.navigate(Screen.Inbox) },
+            )
+
             if (memoryDreaming) {
                 MemoryDreamingEntry(
                     onClick = { navController.navigate(Screen.AssistantMemory(settings.assistantId.toString())) },
@@ -1204,12 +1212,6 @@ private fun DrawerActions(
                 onClick = { navController.navigate(Screen.LifeHub) },
             )
         }
-        // 文件中转站入口：截图/文件分享落盘后在这里查看与注入
-        DrawerEntry(
-            icon = HugeIcons.Rocket01,
-            text = "中转站",
-            onClick = { navController.navigate(Screen.Inbox) },
-        )
         // 插件小程序：插件停用或删除后入口自动消失
         miniApps.forEach { (pluginId, miniApp) ->
             DrawerEntry(

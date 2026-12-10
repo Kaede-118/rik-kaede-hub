@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
 import me.rerere.hugeicons.HugeIcons
@@ -318,6 +319,8 @@ interface ChainOfThoughtScope {
         onClick: (() -> Unit)? = null,
         collapsedAdaptiveWidth: Boolean = false,
         contentVisible: Boolean = expanded,
+        /** 折叠行的上下内边距；单思考块要更矮，可以传更小的值 */
+        verticalPadding: Dp = 8.dp,
         content: (@Composable () -> Unit)? = null,
     )
 }
@@ -342,6 +345,7 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
             expanded = expanded,
             onExpandedChange = { expanded = it },
             contentVisible = expanded,
+            verticalPadding = 8.dp,
             content = content,
         )
     }
@@ -356,6 +360,7 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
         onClick: (() -> Unit)?,
         collapsedAdaptiveWidth: Boolean,
         contentVisible: Boolean,
+        verticalPadding: Dp,
         content: @Composable (() -> Unit)?
     ) {
         ChainOfThoughtStepContent(
@@ -367,6 +372,7 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
             expanded = expanded,
             onExpandedChange = onExpandedChange,
             contentVisible = contentVisible,
+            verticalPadding = verticalPadding,
             content = content,
         )
     }
@@ -381,6 +387,7 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
         expanded: Boolean,
         onExpandedChange: (Boolean) -> Unit,
         contentVisible: Boolean,
+        verticalPadding: Dp,
         content: @Composable (() -> Unit)?
     ) {
         val hasContent = content != null
@@ -421,7 +428,7 @@ private class ChainOfThoughtScopeImpl : ChainOfThoughtScope {
                             Modifier
                         }
                     )
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = verticalPadding),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

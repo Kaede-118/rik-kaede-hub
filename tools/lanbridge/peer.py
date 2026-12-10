@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import mimetypes
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -97,12 +99,16 @@ def _lazy_toast(title: str, message: str) -> None:
         pass
 
 
+def toast_text(record: dict) -> tuple[str, str]:
+    """收到东西时通知栏要显示的两行：标题 + 正文（托盘版和 headless 共用）。"""
+    if record.get("kind") == "TEXT":
+        return "收到一条文字", (record.get("text") or "")[:120]
+    return "收到文件", record.get("fileName") or ""
+
+
 def headless_notify(record: dict) -> None:
     """headless 的默认回调：弹一条 toast，不占常驻内存（首次收到才加载库）。"""
-    if record.get("kind") == "TEXT":
-        _lazy_toast("收到一条文字", (record.get("text") or "")[:120])
-    else:
-        _lazy_toast("收到文件", record.get("fileName") or "")
+    _lazy_toast(*toast_text(record))
 
 
 # ---------------------------------------------------------------- 状态读写
@@ -144,6 +150,17 @@ def _update_record(record_id: str, status: str, error: str | None) -> None:
         _save_json(RECORD_FILE, records)
 
 
+def delete_record(record_id: str) -> bool:
+    """按 id 删掉一条传输记录；返回是否真的删到了。"""
+    with _lock:
+        records = load_records()
+        keep = [item for item in records if item.get("id") != record_id]
+        if len(keep) == len(records):
+            return False
+        _save_json(RECORD_FILE, keep)
+        return True
+
+
 def add_record(record: dict) -> None:
     with _lock:
         records = load_records()
@@ -175,6 +192,119 @@ def unique_path(directory: Path, raw_name: str) -> Path:
         if not candidate.exists():
             return candidate
         index += 1
+
+
+def decode_header(value: str | None) -> str:
+    """还原 HTTP 头里的中文。
+
+    头只能走 latin-1，手机端塞的是 UTF-8 中文，读回来是「að©ðð」这种乱码；
+    按 latin-1 编回字节再按 UTF-8 解一次就还原了。
+    """
+    if not value:
+        return ""
+    try:
+        return value.encode("latin-1", "ignore").decode("utf-8", "ignore").strip()
+    except Exception:
+        return value.strip()
+
+
+def _json_body(raw: bytes) -> dict:
+    """把请求体解析成 dict：空体或坏 JSON 一律给空 dict，端点自己判空。"""
+    try:
+        parsed = json.loads(raw.decode("utf-8") or "{}")
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def guess_content_type(path: Path) -> str:
+    """按扩展名给 Content-Type：图片/视频要让浏览器直接内联显示，不能给 octet-stream。"""
+    guessed, _ = mimetypes.guess_type(path.name)
+    return guessed or "application/octet-stream"
+
+
+def open_file_foreground(path: Path) -> None:
+    """用系统默认程序打开文件，并尽量把它的窗口提到最前。
+
+    直接 os.startfile 拉起的窗口经常被浏览器压在后面：Windows 的前台锁不允许
+    非前台进程抢焦点。这里再起一个隐藏的 PowerShell，等窗口出来后用
+    WScript.Shell.AppActivate 按标题（看图器标题一般以文件名开头）把它激活。
+    """
+    os.startfile(str(path))  # type: ignore[attr-defined]
+    title = str(path.name).replace("'", "")
+    script = (
+        "Start-Sleep -Milliseconds 800; "
+        "$shell = New-Object -ComObject WScript.Shell; "
+        "if (-not $shell.AppActivate('" + title + "')) { "
+        "$null = $shell.AppActivate('" + str(path.stem).replace("'", "") + "') }"
+    )
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", script],
+        creationflags=0x08000000,  # CREATE_NO_WINDOW：不闪黑框
+    )
+
+
+def recycle_file(path: Path) -> bool:
+    """把文件删到回收站（SHFileOperation + FOF_ALLOWUNDO），删错了还能找回。
+
+    页面上的「删除」走这里，而不是直接 unlink：中转站收到的是用户自己的文件，
+    误删代价比多留一个回收站条目大。失败时退回直接删除并返回 False。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [
+                ("hwnd", wintypes.HWND),
+                ("wFunc", wintypes.UINT),
+                ("pFrom", wintypes.LPCWSTR),
+                ("pTo", wintypes.LPCWSTR),
+                ("fFlags", ctypes.c_uint16),
+                ("fAnyOperationsAborted", wintypes.BOOL),
+                ("hNameMappings", ctypes.c_void_p),
+                ("lpszProgressTitle", wintypes.LPCWSTR),
+            ]
+
+        FO_DELETE = 3
+        FOF_SILENT = 0x0004
+        FOF_NOCONFIRMATION = 0x0010
+        FOF_ALLOWUNDO = 0x0040
+
+        operation = SHFILEOPSTRUCTW()
+        operation.wFunc = FO_DELETE
+        # pFrom 要求「路径 + 两个 \0」结尾的双字符串
+        # （create_unicode_buffer 自带结尾 \0，再补一个）
+        operation.pFrom = ctypes.cast(
+            ctypes.create_unicode_buffer(str(path) + "\0"), wintypes.LPCWSTR
+        )
+        operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+        code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(operation))
+        if code == 0 and not operation.fAnyOperationsAborted:
+            return True
+    except Exception as exc:
+        print(f"[删除] 回收站失败，退回直接删除：{exc}")
+    try:
+        path.unlink()
+        return False
+    except OSError:
+        return False
+
+
+def find_download(raw_name: str) -> Path | None:
+    """在接收目录里按文件名找回文件。
+
+    已发出去的文件会被 watch_folder 挪进 .done/，这里兜一下，
+    保证页面上的旧记录在文件挪走之后仍然能预览。
+    """
+    name = sanitize_name(raw_name)
+    if name in ("", ".", ".."):
+        return None
+    root = downloads_dir()
+    for candidate in (root / name, root / ".done" / name):
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def is_chunked(handler) -> bool:
@@ -226,16 +356,23 @@ def save_stream_chunked(handler) -> Path:
 
 
 def save_stream(reader, raw_name: str, length: int | None) -> Path:
-    """把请求体边读边写，几十 MB 也不占内存。"""
+    """把请求体边读边写，几十 MB 也不占内存。
+
+    必须**按 Content-Length 停**：以前是读到 EOF 才停，而客户端发完最后一段后在等响应、
+    不会关连接，于是服务端一直阻塞在 read 上，双方互等到超时——
+    表现就是「传得特别慢 / 手机报 timeout，但过一会儿电脑又收到了」。
+    """
     target = unique_path(downloads_dir(), raw_name)
-    written = 0
+    remaining = length if (length is not None and length > 0) else None
     with target.open("wb") as out:
-        while True:
-            chunk = reader.read(64 * 1024)
+        while remaining is None or remaining > 0:
+            want = 64 * 1024 if remaining is None else min(64 * 1024, remaining)
+            chunk = reader.read(want)
             if not chunk:
                 break
             out.write(chunk)
-            written += len(chunk)
+            if remaining is not None:
+                remaining -= len(chunk)
     return target
 
 
@@ -353,6 +490,27 @@ class Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization", "")
         return header == "Bearer " + expected
 
+    def _send_file(self, path: Path) -> None:
+        """把接收目录里的文件原样吐给浏览器（图片预览、下载都走它）。"""
+        try:
+            size = path.stat().st_size
+            self.send_response(200)
+            self.send_header("Content-Type", guess_content_type(path))
+            self.send_header("Content-Length", str(size))
+            # 页面每秒轮询一次；文件名是去重后的唯一名，可以放心让浏览器缓存，
+            # 否则每次重绘都要重新拉一遍图片
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            with path.open("rb") as source:
+                while True:
+                    chunk = source.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (ConnectionAbortedError, BrokenPipeError):
+            # 浏览器取消加载（滚动走了 / 关窗口）不是错误
+            pass
+
     def do_GET(self):
         parsed = urlparse(self.path)
         if parsed.path in ("/", "/ui"):
@@ -362,6 +520,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(page)))
             self.end_headers()
             self.wfile.write(page)
+            return
+        if parsed.path == "/api/file":
+            # 页面预览图片用：本机页面（无 token）放行，其它来源要带 Bearer
+            if self.client_address[0] not in ("127.0.0.1", "::1") and not self._authorized():
+                self._json(403, {"error": "forbidden"})
+                return
+            name = (parse_qs(parsed.query).get("name") or [""])[0]
+            target = find_download(name)
+            if target is None:
+                self._json(404, {"error": "not found"})
+                return
+            self._send_file(target)
             return
         if parsed.path == "/api/peer/status":
             state = load_state()
@@ -401,7 +571,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         # 本机页面用的发送接口：页面拿不到 token，这里只给 127.0.0.1 放行
-        if parsed.path.startswith("/api/send/") or parsed.path == "/api/open/downloads":
+        if (
+            parsed.path.startswith("/api/send/")
+            or parsed.path.startswith("/api/open/")
+            or parsed.path == "/api/transfer/delete"
+        ):
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 self._json(403, {"error": "local only"})
                 return
@@ -411,6 +585,51 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"ok": True})
                 except Exception as exc:
                     self._json(500, {"error": str(exc)})
+                return
+            if parsed.path == "/api/open/file":
+                # 用系统默认程序打开（图片就是系统看图器），和手机端「打开」一致
+                payload = _json_body(read_body(self))
+                target = find_download(str(payload.get("name") or ""))
+                if target is None:
+                    self._json(404, {"error": "not found"})
+                    return
+                try:
+                    open_file_foreground(target)
+                    self._json(200, {"ok": True})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if parsed.path == "/api/open/reveal":
+                # 在资源管理器里定位并选中这个文件（explorer /select 的参数要带引号）
+                payload = _json_body(read_body(self))
+                target = find_download(str(payload.get("name") or ""))
+                if target is None:
+                    self._json(404, {"error": "not found"})
+                    return
+                try:
+                    subprocess.Popen(["explorer", "/select,", str(target)])
+                    self._json(200, {"ok": True})
+                except Exception as exc:
+                    self._json(500, {"error": str(exc)})
+                return
+            if parsed.path == "/api/transfer/delete":
+                # 删记录 + 删文件（.done 里的也一起清），页面上的「删除」走这里
+                payload = _json_body(read_body(self))
+                name = str(payload.get("name") or "")
+                record_id = str(payload.get("id") or "")
+                removed = False
+                target = find_download(name) if name else None
+                if target is not None:
+                    try:
+                        # 走回收站：删错了还能找回
+                        recycle_file(target)
+                        removed = True
+                    except OSError as exc:
+                        self._json(500, {"error": str(exc)})
+                        return
+                if record_id:
+                    delete_record(record_id)
+                self._json(200, {"ok": True, "removedFile": removed})
                 return
             if parsed.path == "/api/send/text":
                 raw = read_body(self)
@@ -488,15 +707,19 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/api/transfer/upload":
             name = (query.get("name") or ["file"])[0]
-            length = int(self.headers.get("Content-Length") or 0)
-            target = save_stream(self.rfile, name, length)
+            # 手机端（Android HttpURLConnection）有时走 chunked，没有 Content-Length
+            if is_chunked(self):
+                target = save_stream_chunked(self)
+            else:
+                length = int(self.headers.get("Content-Length") or 0)
+                target = save_stream(self.rfile, name, length)
             record = {
                 "id": uuid.uuid4().hex,
                 "direction": "RECEIVED",
                 "kind": "FILE",
                 "fileName": target.name,
                 "sizeBytes": target.stat().st_size,
-                "peerLabel": self.headers.get("X-Peer-Name") or "手机",
+                "peerLabel": decode_header(self.headers.get("X-Peer-Name")) or "手机",
                 "createdAtMs": int(time.time() * 1000),
                 "status": "SUCCESS",
                 "error": None,
