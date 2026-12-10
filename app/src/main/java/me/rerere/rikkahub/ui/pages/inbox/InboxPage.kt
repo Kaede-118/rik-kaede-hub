@@ -97,6 +97,7 @@ fun InboxPage(onBack: () -> Unit) {
     val records by TransferStore.records.collectAsStateWithLifecycle()
 
     var draft by remember { mutableStateOf("") }
+    var showPeerDialog by remember { mutableStateOf(false) }
 
     /** 把选中的 URI 落盘到 Download，再作为「手机发出」的记录发给电脑 */
     fun sendUris(uris: List<Uri>) {
@@ -137,6 +138,12 @@ fun InboxPage(onBack: () -> Unit) {
                 navigationIcon = {
                     IconButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.titleLarge) }
                 },
+                actions = {
+                    // 电脑地址与 token：手机主动报到和发送都用这一份
+                    IconButton(onClick = { showPeerDialog = true }) {
+                        Text("电脑", style = MaterialTheme.typography.labelMedium)
+                    }
+                },
             )
         },
         bottomBar = {
@@ -160,6 +167,17 @@ fun InboxPage(onBack: () -> Unit) {
             )
         },
     ) { padding ->
+        if (showPeerDialog) {
+            PeerSettingsDialog(
+                context = context,
+                onDismiss = { showPeerDialog = false },
+                onSaved = { url, token ->
+                    PeerClient.setPeer(context, url, token)
+                    showPeerDialog = false
+                    scope.launch { PeerClient.notifyHello(context, port = 8080, selfToken = null) }
+                },
+            )
+        }
         if (records.isEmpty()) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(padding),
@@ -231,6 +249,48 @@ fun InboxPage(onBack: () -> Unit) {
             }
         }
     }
+}
+
+/** 电脑地址与 token 的设置弹窗 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PeerSettingsDialog(
+    context: Context,
+    onDismiss: () -> Unit,
+    onSaved: (String, String?) -> Unit,
+) {
+    var url by remember { mutableStateOf(PeerClient.peerUrl(context).orEmpty()) }
+    var token by remember { mutableStateOf(PeerClient.peerToken(context).orEmpty()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = { onSaved(url.trim(), token.trim().ifEmpty { null }) }) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) { Text("取消") }
+        },
+        title = { Text("电脑地址") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    placeholder = { Text("http://192.168.1.100:8081") },
+                    label = { Text("电脑端地址") },
+                )
+                TextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    singleLine = true,
+                    placeholder = { Text("和电脑端 --token 一致，留空不校验") },
+                    label = { Text("token") },
+                )
+            }
+        },
+    )
 }
 
 /** 一条气泡：文本或文件，按发送方分左右，带状态与长按菜单 */

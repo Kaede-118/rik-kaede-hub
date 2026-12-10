@@ -16,10 +16,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.WEB_SERVER_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.transfer.PeerClient
 import me.rerere.rikkahub.web.WebServerManager
 import org.koin.android.ext.android.inject
 
@@ -71,6 +73,15 @@ class WebServerService : Service() {
                             port = settings.webServerPort,
                             localhostOnly = settings.webServerLocalhostOnly
                         )
+                        // 起来之后跟电脑端报个到：电脑据此记下手机地址，换网也不用改配置
+                        serviceScope.launch {
+                            delay(1_500)
+                            PeerClient.notifyHello(
+                                context = this@WebServerService,
+                                port = settings.webServerPort,
+                                selfToken = settings.webServerAccessPassword,
+                            )
+                        }
                     } else {
                         stopSelf()
                     }

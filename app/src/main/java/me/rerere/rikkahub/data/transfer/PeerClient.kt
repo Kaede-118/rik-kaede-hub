@@ -194,6 +194,48 @@ object PeerClient {
         TransferStore.records.value.first { it.id == record.id }
     }
 
+    /**
+     * 主动向电脑报到：把本机的 web 地址与 token 告诉电脑端。
+     *
+     * App 启动、换网后调用；电脑侧据此刷新手机地址，不用手改配置。
+     * 失败静默（电脑没开是常态），下一次启动或换网再试。
+     */
+    suspend fun notifyHello(context: Context, port: Int, selfToken: String?) = withContext(Dispatchers.IO) {
+        val peer = peerUrl(context) ?: return@withContext
+        val selfUrl = "http://" + localIpv4() + ":" + port
+        runCatching {
+            val body = buildString {
+                append("{\"url\":\"" + escapeJson(selfUrl) + "\"")
+                append(",\"token\":\"" + escapeJson(selfToken.orEmpty()) + "\"}")
+            }.toByteArray()
+            val connection = (URL(peer + "/api/peer/hello").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 3_000
+                readTimeout = 5_000
+                setRequestProperty("Content-Type", "application/json")
+            }
+            connection.outputStream.use { it.write(body) }
+            connection.responseCode
+            connection.disconnect()
+        }
+    }
+
+    /** 本机在局域网里的 IPv4（优先 192./10./172. 网段），拿不到就回环 */
+    private fun localIpv4(): String {
+        return runCatching {
+            java.net.NetworkInterface.getNetworkInterfaces().toList()
+                .asSequence()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { it.inetAddresses.toList().asSequence() }
+                .filterIsInstance<java.net.Inet4Address>()
+                .map { it.hostAddress.orEmpty() }
+                .firstOrNull { addr ->
+                    addr.startsWith("192.") || addr.startsWith("10.") || addr.startsWith("172.")
+                }
+        }.getOrNull() ?: "127.0.0.1"
+    }
+
     /** 最小 JSON 字符串转义，够发一段普通文字 */
     private fun escapeJson(raw: String): String = buildString {
         raw.forEach { ch ->
