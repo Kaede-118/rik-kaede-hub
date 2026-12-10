@@ -98,6 +98,8 @@ fun InboxPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val chatService: ChatService = koinInject()
     val conversationRepo: ConversationRepository = koinInject()
+    // 报到要带访问口令：电脑端拿它换 JWT 才能反向发消息
+    val settingsStore: me.rerere.rikkahub.data.datastore.SettingsStore = koinInject()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { TransferStore.ensureLoaded(context) }
@@ -196,7 +198,13 @@ fun InboxPage(onBack: () -> Unit) {
                 onSaved = { url, token ->
                     PeerClient.setPeer(context, url, token)
                     showPeerDialog = false
-                    scope.launch { PeerClient.notifyHello(context, port = 8080, selfToken = null) }
+                    scope.launch {
+                        PeerClient.notifyHello(
+                            context = context,
+                            port = 8080,
+                            selfToken = settingsStore.settingsFlow.value.webServerAccessPassword,
+                        )
+                    }
                 },
             )
         }
@@ -567,10 +575,11 @@ private fun TransferRecord.toUiMessage(): UIMessage {
     val parts: List<UIMessagePart> = when {
         kind == TransferKind.TEXT -> listOf(UIMessagePart.Text(text.orEmpty()))
         savedPath == null -> listOf(UIMessagePart.Text(describeRecord(this)))
-        looksLikeImage(fileName) -> listOf(UIMessagePart.Image(url = savedPath))
+        // 必须带 file:// scheme：点文件卡走 openLocalFile，裸路径会抛 Uri lacks 'file' scheme
+        looksLikeImage(fileName) -> listOf(UIMessagePart.Image(url = "file://" + savedPath))
         else -> listOf(
             UIMessagePart.Document(
-                url = savedPath,
+                url = "file://" + savedPath,
                 fileName = fileName,
                 mime = guessMime(fileName),
             ),

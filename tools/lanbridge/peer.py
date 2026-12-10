@@ -133,6 +133,17 @@ def load_records() -> list:
     return _load_json(RECORD_FILE, [])
 
 
+def _update_record(record_id: str, status: str, error: str | None) -> None:
+    """按 id 更新一条记录的状态（发送完成后回写）。"""
+    with _lock:
+        records = load_records()
+        for item in records:
+            if item["id"] == record_id:
+                item["status"] = status
+                item["error"] = error
+        _save_json(RECORD_FILE, records)
+
+
 def add_record(record: dict) -> None:
     with _lock:
         records = load_records()
@@ -411,11 +422,27 @@ class Handler(BaseHTTPRequestHandler):
                 if not text:
                     self._json(400, {"error": "empty text"})
                     return
+                record = {
+                    "id": uuid.uuid4().hex,
+                    "direction": "SENT",
+                    "kind": "TEXT",
+                    "fileName": text.splitlines()[0][:40],
+                    "text": text,
+                    "sizeBytes": len(text.encode("utf-8")),
+                    "peerLabel": "手机",
+                    "createdAtMs": int(time.time() * 1000),
+                    "status": "SENDING",
+                    "error": None,
+                }
+                add_record(record)
                 try:
-                    body = json.dumps({"text": text, "from": "电脑"}, ensure_ascii=False).encode("utf-8")
+                    body = json.dumps({"text": text, "from": "PC"}, ensure_ascii=False).encode("utf-8")
                     status, _ = post_to_phone("/api/transfer/text", body, "application/json")
-                    self._json(200 if 200 <= status < 300 else 502, {"status": status})
+                    ok = 200 <= status < 300
+                    _update_record(record["id"], "SUCCESS" if ok else "FAILED", None if ok else "HTTP " + str(status))
+                    self._json(200 if ok else 502, {"status": status})
                 except Exception as exc:
+                    _update_record(record["id"], "FAILED", str(exc)[:200])
                     self._json(502, {"error": str(exc)})
                 return
             if parsed.path == "/api/send/file":

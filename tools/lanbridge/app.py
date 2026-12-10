@@ -90,9 +90,8 @@ def main() -> int:
         print("[提示] 端口 " + str(args.port) + " 已被常驻实例占用，只做托盘")
 
     if args.open:
+        # 先开界面，然后照常进托盘（不能 return，否则托盘就没了）
         open_ui(args.port)
-        if server is None:
-            return 0
 
     if not HAS_TRAY:
         print("[提示] 没装 pystray，界面地址：http://127.0.0.1:" + str(args.port) + "/ui")
