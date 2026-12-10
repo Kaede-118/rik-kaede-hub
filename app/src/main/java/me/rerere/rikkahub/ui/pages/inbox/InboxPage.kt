@@ -127,7 +127,9 @@ fun InboxPage(onBack: () -> Unit) {
     }
 
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { sendUris(it) }
-    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { sendUris(it) }
+    // 跟聊天页的图片按钮一致：走系统文件选择器（Documents UI），不用自带的照片选择器
+    // （那个在部分 ROM 上要预加载整个相册，点开要卡好几秒）
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { sendUris(it) }
 
     // 拍照：拍完写进缓存再按普通文件发出去
     var cameraTarget by remember { mutableStateOf<File?>(null) }
@@ -169,7 +171,7 @@ fun InboxPage(onBack: () -> Unit) {
                     val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
                     takePicture.launch(uri)
                 },
-                onImages = { pickImages.launch("image/*") },
+                onImages = { pickImages.launch(arrayOf("image/*")) },
                 onFiles = { pickFiles.launch(arrayOf("*/*")) },
             )
         },
