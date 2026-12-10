@@ -53,7 +53,7 @@ object PeerClient {
         file: File,
         displayName: String = file.name,
     ): TransferRecord = withContext(Dispatchers.IO) {
-        val peer = peerUrl(context)
+        val peer = PeerDiscovery.resolvePeer(context, peerUrl(context))
         val record = TransferRecord(
             direction = TransferDirection.SENT,
             fileName = displayName,
@@ -66,7 +66,7 @@ object PeerClient {
 
         if (peer == null) {
             TransferStore.update(context, record.id) {
-                it.copy(status = TransferStatus.FAILED, error = "还没设置电脑地址")
+                it.copy(status = TransferStatus.FAILED, error = "没找到电脑（电脑端没开或不在同一网段）")
             }
             return@withContext TransferStore.records.value.first { it.id == record.id }
         }
@@ -142,7 +142,7 @@ object PeerClient {
      * 失败同样只落到记录里，不抛异常。
      */
     suspend fun sendText(context: Context, text: String): TransferRecord = withContext(Dispatchers.IO) {
-        val peer = peerUrl(context)
+        val peer = PeerDiscovery.resolvePeer(context, peerUrl(context))
         val record = TransferRecord(
             direction = TransferDirection.SENT,
             kind = TransferKind.TEXT,
@@ -156,7 +156,7 @@ object PeerClient {
 
         if (peer == null) {
             TransferStore.update(context, record.id) {
-                it.copy(status = TransferStatus.FAILED, error = "还没设置电脑地址")
+                it.copy(status = TransferStatus.FAILED, error = "没找到电脑（电脑端没开或不在同一网段）")
             }
             return@withContext TransferStore.records.value.first { it.id == record.id }
         }
@@ -201,8 +201,8 @@ object PeerClient {
      * 失败静默（电脑没开是常态），下一次启动或换网再试。
      */
     suspend fun notifyHello(context: Context, port: Int, selfToken: String?) = withContext(Dispatchers.IO) {
-        val peer = peerUrl(context) ?: return@withContext
-        val selfUrl = "http://" + localIpv4() + ":" + port
+        val peer = PeerDiscovery.resolvePeer(context, peerUrl(context)) ?: return@withContext
+        val selfUrl = "http://" + (PeerDiscovery.localIpv4() ?: "127.0.0.1") + ":" + port
         runCatching {
             val body = buildString {
                 append("{\"url\":\"" + escapeJson(selfUrl) + "\"")
@@ -219,21 +219,6 @@ object PeerClient {
             connection.responseCode
             connection.disconnect()
         }
-    }
-
-    /** 本机在局域网里的 IPv4（优先 192./10./172. 网段），拿不到就回环 */
-    private fun localIpv4(): String {
-        return runCatching {
-            java.net.NetworkInterface.getNetworkInterfaces().toList()
-                .asSequence()
-                .filter { it.isUp && !it.isLoopback }
-                .flatMap { it.inetAddresses.toList().asSequence() }
-                .filterIsInstance<java.net.Inet4Address>()
-                .map { it.hostAddress.orEmpty() }
-                .firstOrNull { addr ->
-                    addr.startsWith("192.") || addr.startsWith("10.") || addr.startsWith("172.")
-                }
-        }.getOrNull() ?: "127.0.0.1"
     }
 
     /** 最小 JSON 字符串转义，够发一段普通文字 */

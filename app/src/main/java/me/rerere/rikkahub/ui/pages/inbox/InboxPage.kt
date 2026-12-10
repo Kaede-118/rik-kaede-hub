@@ -274,6 +274,12 @@ private fun PeerSettingsDialog(
         title = { Text("电脑地址") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 自动扫描记住的地址：留空时会先试它，再扫同网段
+                Text(
+                    text = "上次找到：" + (me.rerere.rikkahub.data.transfer.PeerDiscovery.cached(context) ?: "还没有"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 TextField(
                     value = url,
                     onValueChange = { url = it },
