@@ -3,45 +3,75 @@ package me.rerere.rikkahub.ui.pages.inbox
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.compose.foundation.clickable
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import me.rerere.rikkahub.data.inbox.InboxStore
-import me.rerere.rikkahub.service.ChatService
 import kotlinx.coroutines.launch
+import me.rerere.hugeicons.HugeIcons
+import me.rerere.hugeicons.stroke.Camera01
+import me.rerere.hugeicons.stroke.File02
+import me.rerere.hugeicons.stroke.Image01
+import me.rerere.hugeicons.stroke.CheckmarkCircle02
+import me.rerere.rikkahub.data.repository.ConversationRepository
+import me.rerere.rikkahub.data.transfer.PeerClient
+import me.rerere.rikkahub.data.transfer.TransferDirection
+import me.rerere.rikkahub.data.transfer.TransferKind
+import me.rerere.rikkahub.data.transfer.TransferRecord
+import me.rerere.rikkahub.data.transfer.TransferStatus
+import me.rerere.rikkahub.data.transfer.TransferStorage
+import me.rerere.rikkahub.data.transfer.TransferStore
+import me.rerere.rikkahub.service.ChatService
 import org.koin.compose.koinInject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -49,44 +79,54 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 文件中转站页面：列出 `/storage/emulated/0/Rikkahub/inbox` 下的文件。
+ * 中转站：长得像聊天窗的直传记录页。
  *
- * 文件由「分享到 RKH」或电脑端上传落盘；这里只做查看与操作，
- * 注入只把路径写进会话（文件内容不进上下文）。
+ * 底栏拍照 / 图片 / 文件 / 文字四个入口，选完直接走传输，不需要先打字；
+ * 气泡按发送方分左右（电脑发来靠左、手机发出靠右），长按出菜单，
+ * 第一项永远是「复制」（文本复制内容、文件复制路径），和聊天页的操作习惯一致。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InboxPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val chatService: ChatService = koinInject()
-    val conversationRepo: me.rerere.rikkahub.data.repository.ConversationRepository = koinInject()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var files by remember { mutableStateOf<List<File>>(emptyList()) }
-    var reloadKey by remember { mutableStateOf(0) }
+    val conversationRepo: ConversationRepository = koinInject()
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(reloadKey) {
-        files = InboxStore.list()
-    }
+    LaunchedEffect(Unit) { TransferStore.ensureLoaded(context) }
+    val records by TransferStore.records.collectAsStateWithLifecycle()
 
-    // 手机端上传：系统文件选择器多选，落盘到当天目录后刷新列表
-    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+    var draft by remember { mutableStateOf("") }
+
+    /** 把选中的 URI 落盘到 Download，再作为「手机发出」的记录发给电脑 */
+    fun sendUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         scope.launch {
             uris.forEach { uri ->
-                runCatching {
-                    val name = context.contentResolver.query(
-                        uri,
-                        arrayOf(OpenableColumns.DISPLAY_NAME),
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                    InboxStore.save(context, uri, name)
+                val name = displayName(context, uri)
+                val saved = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        TransferStorage.saveStream(input, name)
+                    }
+                }.getOrNull()
+                if (saved != null) {
+                    PeerClient.send(context, saved)
+                } else {
+                    Toast.makeText(context, "读取失败：" + name, Toast.LENGTH_SHORT).show()
                 }
             }
-            reloadKey += 1
+        }
+    }
+
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { sendUris(it) }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { sendUris(it) }
+
+    // 拍照：拍完写进缓存再按普通文件发出去
+    var cameraTarget by remember { mutableStateOf<File?>(null) }
+    val takePicture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val file = cameraTarget
+        if (ok && file != null && file.length() > 0) {
+            scope.launch { PeerClient.send(context, file, file.name) }
         }
     }
 
@@ -95,125 +135,365 @@ fun InboxPage(onBack: () -> Unit) {
             TopAppBar(
                 title = { Text("中转站") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Text("‹", style = MaterialTheme.typography.titleLarge)
-                    }
+                    IconButton(onClick = onBack) { Text("‹", style = MaterialTheme.typography.titleLarge) }
                 },
             )
         },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { picker.launch(arrayOf("*/*")) },
-            ) {
-                Text("上传")
-            }
+        bottomBar = {
+            TransferInputBar(
+                draft = draft,
+                onDraftChange = { draft = it },
+                onSendText = { text ->
+                    if (text.isNotBlank()) {
+                        scope.launch { PeerClient.sendText(context, text.trim()) }
+                        draft = ""
+                    }
+                },
+                onCamera = {
+                    val file = File(context.cacheDir, "camera_" + System.currentTimeMillis() + ".jpg")
+                    cameraTarget = file
+                    val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+                    takePicture.launch(uri)
+                },
+                onImages = { pickImages.launch("image/*") },
+                onFiles = { pickFiles.launch(arrayOf("*/*")) },
+            )
         },
     ) { padding ->
-        if (files.isEmpty()) {
+        if (records.isEmpty()) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "还没有文件。\n在相册或文件管理器里「分享」给 RKH，或点右下角「上传」选文件。",
+                    text = "把文件丢进来，两边自动同步",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
+            val grouped = remember(records) {
+                records.groupBy { dayLabel(it.createdAtMs) }
+                    .entries
+                    .sortedByDescending { entry -> entry.value.maxOfOrNull { it.createdAtMs } ?: 0L }
+            }
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(files, key = { it.absolutePath }) { file ->
-                    InboxRow(
-                        file = file,
-                        onCopyPath = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(
-                                ClipData.newPlainText("path", InboxStore.relativePath(file)),
+                grouped.forEach { (day, items) ->
+                    item(key = "sep-" + day) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = day,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(vertical = 6.dp),
                             )
-                        },
-                        onInject = {
-                            // 注入只写一行路径，expect=none 不触发回复
-                            scope.launch {
-                                val conversationId = conversationRepo.getLatestConversationId()
-                                    ?: return@launch
-                                chatService.injectLanMessage(
-                                    conversationId = conversationId,
-                                    from = "inbox",
-                                    text = InboxStore.describe(file),
-                                    expect = "none",
-                                )
-                            }
-                        },
-                        onDelete = {
-                            InboxStore.delete(file)
-                            reloadKey += 1
-                        },
-                    )
+                        }
+                    }
+                    items(items, key = { it.id }) { record ->
+                        TransferBubble(
+                            record = record,
+                            onCopy = { copyRecord(context, record) },
+                            onInject = {
+                                scope.launch {
+                                    val conversationId = conversationRepo.getLatestConversationId()
+                                    if (conversationId == null) {
+                                        Toast.makeText(context, "还没有对话", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        chatService.injectLanMessage(
+                                            conversationId = conversationId,
+                                            from = "inbox",
+                                            text = describeRecord(record),
+                                            expect = "none",
+                                        )
+                                        Toast.makeText(context, "已注入会话", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onOpen = { openRecord(context, record) },
+                            onDelete = { TransferStore.remove(context, record.id) },
+                            onRetry = {
+                                val path = record.sourcePath
+                                if (record.kind == TransferKind.TEXT) {
+                                    record.text?.let { scope.launch { PeerClient.sendText(context, it) } }
+                                } else if (path != null) {
+                                    scope.launch { PeerClient.send(context, File(path), record.fileName) }
+                                } else {
+                                    Toast.makeText(context, "没有源文件，无法重传", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** 单个文件行：缩略图、名字、大小与时间，右侧操作 */
+/** 一条气泡：文本或文件，按发送方分左右，带状态与长按菜单 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun InboxRow(
-    file: File,
-    onCopyPath: () -> Unit,
+private fun TransferBubble(
+    record: TransferRecord,
+    onCopy: () -> Unit,
     onInject: () -> Unit,
+    onOpen: () -> Unit,
     onDelete: () -> Unit,
+    onRetry: () -> Unit,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            AsyncImage(
-                model = file,
-                contentDescription = file.name,
-                contentScale = ContentScale.Crop,
+    val fromPhone = record.direction == TransferDirection.SENT
+    var menuOpen by remember { mutableStateOf(false) }
+    val bubbleColor = if (fromPhone) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (fromPhone) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = bubbleColor,
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = file.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    .widthIn(max = 280.dp)
+                    .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true }),
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (fromPhone) "手机" else (record.peerLabel.ifBlank { "电脑" }),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = timeLabel(record.createdAtMs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    when (record.kind) {
+                        TransferKind.TEXT -> Text(
+                            text = record.text.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+
+                        TransferKind.FILE -> {
+                            val file = record.savedPath?.let { File(it) }
+                            val isImage = file != null && looksLikeImage(file.name)
+                            if (isImage) {
+                                AsyncImage(
+                                    model = file,
+                                    contentDescription = record.fileName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(160.dp).clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (!isImage) {
+                                    Icon(
+                                        imageVector = HugeIcons.File02,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = record.fileName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = formatSize(record.sizeBytes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    when (record.status) {
+                        TransferStatus.SENDING -> LinearProgressIndicator(
+                            progress = { record.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        TransferStatus.FAILED -> Text(
+                            text = "失败：" + (record.error ?: "") + " · 长按重传",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+
+                        TransferStatus.SUCCESS -> Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = HugeIcons.CheckmarkCircle02,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "已送达",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 长按菜单：第一项永远是「复制」——文本复制内容，文件复制路径
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("复制") },
+                    onClick = { menuOpen = false; onCopy() },
                 )
-                Text(
-                    text = formatSize(file.length()) + " · " + formatTime(file.lastModified()),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                DropdownMenuItem(
+                    text = { Text("注入到会话") },
+                    onClick = { menuOpen = false; onInject() },
+                )
+                if (record.kind == TransferKind.FILE) {
+                    DropdownMenuItem(
+                        text = { Text("打开") },
+                        onClick = { menuOpen = false; onOpen() },
+                    )
+                }
+                if (record.status == TransferStatus.FAILED) {
+                    DropdownMenuItem(
+                        text = { Text("重传") },
+                        onClick = { menuOpen = false; onRetry() },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("删除记录") },
+                    onClick = { menuOpen = false; onDelete() },
                 )
             }
-            TextButton(onClick = onCopyPath) { Text("路径") }
-            TextButton(onClick = onInject) { Text("注入") }
-            TextButton(onClick = onDelete) { Text("删除") }
+        }
+
+        androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = if (fromPhone) "机" else "脑",
+                style = MaterialTheme.typography.labelMedium,
+            )
         }
     }
 }
 
-/** 人类可读的大小 */
-private fun formatSize(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "${bytes / (1024 * 1024)} MB"
+/** 底部输入栏：文字 + 拍照 / 图片 / 文件 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransferInputBar(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onSendText: (String) -> Unit,
+    onCamera: () -> Unit,
+    onImages: () -> Unit,
+    onFiles: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = onCamera) {
+                Icon(HugeIcons.Camera01, contentDescription = "拍照", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onImages) {
+                Icon(HugeIcons.Image01, contentDescription = "图片", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onFiles) {
+                Icon(HugeIcons.File02, contentDescription = "文件", modifier = Modifier.size(20.dp))
+            }
+            TextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                placeholder = { Text("发文字给电脑") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSendText(draft) }),
+            )
+            IconButton(onClick = { onSendText(draft) }, enabled = draft.isNotBlank()) {
+                Text("发送", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
 }
 
-/** 本地时间，精确到分钟 */
-private fun formatTime(ms: Long): String =
-    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))
+/** 复制：文本复制内容，文件复制它的绝对路径 */
+private fun copyRecord(context: Context, record: TransferRecord) {
+    val text = if (record.kind == TransferKind.TEXT) record.text.orEmpty() else (record.savedPath ?: record.fileName)
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText("transfer", text))
+    Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+}
+
+/** 点气泡：文件就打开（图片走系统查看器） */
+private fun openRecord(context: Context, record: TransferRecord) {
+    if (record.kind == TransferKind.TEXT) return
+    val path = record.savedPath ?: return
+    val file = File(path)
+    if (!file.isFile) {
+        Toast.makeText(context, "文件已不在", Toast.LENGTH_SHORT).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+    val mime = context.contentResolver.getType(uri) ?: "*/*"
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mime)
+        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+/** 注入会话用的那行说明 */
+private fun describeRecord(record: TransferRecord): String {
+    if (record.kind == TransferKind.TEXT) return "💬 " + record.text.orEmpty().take(80)
+    return "📎 " + record.fileName + "（" + formatSize(record.sizeBytes) + "）· " + (record.savedPath ?: "")
+}
+
+private fun displayName(context: Context, uri: Uri): String {
+    val name = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    return name?.takeIf { it.isNotBlank() } ?: "file"
+}
+
+private fun looksLikeImage(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.getDefault())
+    return ext in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic")
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes < 1024 -> bytes.toString() + " B"
+    bytes < 1024 * 1024 -> (bytes / 1024).toString() + " KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+}
+
+private fun timeLabel(ms: Long): String =
+    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+
+private fun dayLabel(ms: Long): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(ms))

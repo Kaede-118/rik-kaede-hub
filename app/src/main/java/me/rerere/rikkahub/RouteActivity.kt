@@ -65,7 +65,11 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.data.inbox.InboxStore
+import me.rerere.rikkahub.data.transfer.PeerClient
+import me.rerere.rikkahub.data.transfer.TransferStatus
+import me.rerere.rikkahub.data.transfer.TransferStorage
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.service.ChatService
 import kotlinx.serialization.Serializable
@@ -200,6 +204,8 @@ import me.rerere.rikkahub.utils.l10n
 private const val TAG = "RouteActivity"
 private const val ACTION_TRANSLATE = "me.rerere.rikkahub.action.TRANSLATE"
 private const val ACTION_MEDIA_CREATION = "me.rerere.rikkahub.action.MEDIA_CREATION"
+// 分享面板「发送到电脑」入口的标记：清单里 ShareToComputer alias 的 filter 带了它
+private const val CATEGORY_SEND_TO_COMPUTER = "me.rerere.rikkahub.category.SEND_TO_COMPUTER"
 internal const val ACTION_MINI_APP = "me.rerere.rikkahub.action.MINI_APP"
 internal const val EXTRA_MINI_APP_PLUGIN_ID = "miniAppPluginId"
 internal const val EXTRA_MINI_APP_ID = "miniAppId"
@@ -305,8 +311,13 @@ class RouteActivity : ComponentActivity() {
             Intent.ACTION_SEND -> {
                 val stream: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 if (stream != null) {
-                    // 带文件的分享走中转站：落盘 + 注入一行路径，文件与正文都不进上下文
-                    handleIncomingFile(stream)
+                    if (isSendToComputer(intent)) {
+                        // 分享面板选「发送到电脑」：直接直传，不注入会话
+                        sendToComputer(listOf(stream))
+                    } else {
+                        // 普通分享走中转站：落盘 + 注入一行路径，文件与正文都不进上下文
+                        handleIncomingFile(stream)
+                    }
                     null
                 } else {
                     Screen.ShareHandler(
@@ -316,8 +327,12 @@ class RouteActivity : ComponentActivity() {
                 }
             }
             Intent.ACTION_SEND_MULTIPLE -> {
-                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                    ?.forEach { handleIncomingFile(it) }
+                val streams = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                if (isSendToComputer(intent)) {
+                    sendToComputer(streams)
+                } else {
+                    streams.forEach { handleIncomingFile(it) }
+                }
                 null
             }
             Intent.ACTION_PROCESS_TEXT -> Screen.ShareHandler(
@@ -346,6 +361,42 @@ class RouteActivity : ComponentActivity() {
                 text = InboxStore.describe(file),
                 expect = "none",
             )
+        }
+    }
+
+    /** 这个分享是不是从「发送到电脑」入口来的（alias 的 filter 带了这个 category） */
+    private fun isSendToComputer(intent: Intent): Boolean =
+        intent.categories?.contains(CATEGORY_SEND_TO_COMPUTER) == true
+
+    /**
+     * 分享面板「发送到电脑」：先落到本机下载目录，再直传给电脑。
+     *
+     * 不注入会话、不进上下文；结果写进中转站的传输记录里，界面能看到进度与成败。
+     */
+    private fun sendToComputer(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            var ok = 0
+            uris.forEach { uri ->
+                val name = queryDisplayName(uri) ?: "file"
+                val saved = runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        TransferStorage.saveStream(input, name)
+                    }
+                }.getOrNull()
+                if (saved != null) {
+                    val record = PeerClient.send(this@RouteActivity, saved)
+                    if (record.status == TransferStatus.SUCCESS) ok += 1
+                }
+            }
+            withContext(Dispatchers.Main) {
+                val message = if (ok == uris.size) {
+                    "已发送到电脑（" + ok + " 个）"
+                } else {
+                    "发送完成 " + ok + "/" + uris.size + "，详情看中转站"
+                }
+                android.widget.Toast.makeText(this@RouteActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+            }
         }
     }
 

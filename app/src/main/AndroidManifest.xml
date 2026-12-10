@@ -94,6 +94,31 @@
     android:usesCleartextTraffic="true"
     tools:targetApi="33">
     <!-- 桌面图标三选一：默认兔盔，切换走 PackageManager 启用单个 alias -->
+    <!-- 分享面板里的「发送到电脑」：独立 alias 才有独立 label -->
+    <activity-alias
+      android:name=".ShareToComputer"
+      android:enabled="true"
+      android:exported="true"
+      android:icon="@mipmap/ic_launcher_cat_head"
+      android:label="发送到电脑"
+      android:targetActivity=".RouteActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="me.rerere.rikkahub.category.SEND_TO_COMPUTER" />
+
+        <data android:mimeType="*/*" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="me.rerere.rikkahub.category.SEND_TO_COMPUTER" />
+
+        <data android:mimeType="*/*" />
+      </intent-filter>
+    </activity-alias>
     <activity-alias
       android:name=".IconRabbit"
       android:enabled="false"

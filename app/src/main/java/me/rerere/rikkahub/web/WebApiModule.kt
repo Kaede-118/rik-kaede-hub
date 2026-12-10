@@ -38,6 +38,7 @@ import me.rerere.rikkahub.web.routes.clientLogRoutes
 import me.rerere.rikkahub.web.routes.inboxRoutes
 import me.rerere.rikkahub.web.routes.lanCompatRoutes
 import me.rerere.rikkahub.web.routes.subscriptionStreamRoutes
+import me.rerere.rikkahub.web.routes.transferRoutes
 import me.rerere.rikkahub.web.routes.emojiRoutes
 import me.rerere.rikkahub.web.routes.lanMessageRoutes
 import me.rerere.rikkahub.web.routes.eventsRoutes
@@ -197,6 +198,7 @@ fun Application.configureWebApi(
                     lanMessageRoutes(chatService, conversationRepo)
                     lanCompatRoutes(chatService, conversationRepo)
                     inboxRoutes(chatService, conversationRepo)
+                    transferRoutes(context)
                     subscriptionStreamRoutes(chatService)
                     assetsRoutes(context)
                 }
@@ -210,6 +212,7 @@ fun Application.configureWebApi(
                 lanMessageRoutes(chatService, conversationRepo)
                 lanCompatRoutes(chatService, conversationRepo)
                 inboxRoutes(chatService, conversationRepo)
+                transferRoutes(context)
                 subscriptionStreamRoutes(chatService)
                 assetsRoutes(context)
             }
