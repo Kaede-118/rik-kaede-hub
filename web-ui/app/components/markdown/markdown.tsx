@@ -47,9 +47,9 @@ function preProcessUncached(content: string): string {
   // Streamdown 的 Mermaid 组件在流式重渲染时会触发 React #310（hook 数量不一致），
   // 整个页面掉进错误边界。这里把 mermaid 围栏降级成普通代码块，图暂不渲染；
   // 需要看图时仍可走工作台的代码预览。
-  content = content.replace(/\`\`\`mermaid\b/g, "\`\`\`text");
-  // 波浪号围栏同样是合法 Markdown，漏了它 mermaid 还会漏出来
-  content = content.replace(/~~~mermaid\b/g, "~~~text");
+  // 大小写不敏感、且把 mmd 一起算上：模型常写成 Mermaid / mmd，
+  // 之前只匹配小写 mermaid，漏过去就会渲染 streamdown 自带的 mermaid 组件 → React #310
+  content = content.replace(/^(`{3}|~{3})[ \t]*(?:mermaid|mmd)\b/gim, "$1text");
   // Find all code block positions
   const codeBlocks: { start: number; end: number }[] = [];
   let match;

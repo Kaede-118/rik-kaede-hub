@@ -147,6 +147,13 @@ export const MessageParts = React.memo(({
                 t("message_parts.expand_thinking_steps", { count: hiddenCount })
               }
               steps={block.steps}
+              // 稳定 key：折叠时只渲染最后两条，按下标当 key 会把同一个组件实例复用成别的步骤
+              // （思考块 ↔ 工具条），React 就会在同一个实例上看到不同的 hook 序列 → #310
+              getStepKey={(step, stepIndex) =>
+                step.type === "reasoning"
+                  ? `reasoning-${step.reasoning.createdAt ?? stepIndex}`
+                  : `tool-${step.tool.toolCallId || stepIndex}`
+              }
               renderStep={(step, stepIndex, { isFirst, isLast }) => {
                 if (step.type === "reasoning") {
                   const stepKey = step.reasoning.createdAt ?? `${blockIndex}-${stepIndex}`;

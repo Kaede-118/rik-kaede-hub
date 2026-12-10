@@ -24,6 +24,7 @@ import {
 import { ChatInput } from "~/components/input/chat-input";
 import { QueuedMessagesBar } from "~/components/input/queued-messages-bar";
 import { ChatMessage } from "~/components/message/chat-message";
+import { MessageErrorBoundary } from "~/components/message/message-error-boundary";
 import { Button } from "~/components/ui/button";
 import { Drawer, DrawerContent } from "~/components/ui/drawer";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "~/components/ui/resizable";
@@ -983,6 +984,8 @@ const ConversationTimeline = React.memo(
                   id={getConversationMessageAnchorId(message.id)}
                   className="scroll-mt-24"
                 >
+                  {/* 单条消息的边界：这条渲染炸了只降级这一条，不把整页打进错误页 */}
+                  <MessageErrorBoundary messageId={message.id}>
                   <ChatMessage
                     node={node}
                     message={message}
@@ -1000,6 +1003,7 @@ const ConversationTimeline = React.memo(
                     conversationCost={cumulativeCostById.get(message.id) ?? null}
                     workspaceId={assistantWorkspaceId}
                   />
+                  </MessageErrorBoundary>
                 </div>
               );
             })}

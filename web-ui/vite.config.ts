@@ -15,11 +15,20 @@ import svgr from "vite-plugin-svgr";
  */
 function stubMermaid(): Plugin {
   const stub = fileURLToPath(new URL("./app/lib/mermaid-stub.ts", import.meta.url));
+  // streamdown 自己还带一个 Mermaid 渲染组件（dist/mermaid-<HASH>.js，从内部 chunk 里
+  // re-export Mermaid），它不经过 "mermaid" 这个包名，光靠下面是拦不住的。
+  const componentStub = fileURLToPath(
+    new URL("./app/lib/streamdown-mermaid-stub.tsx", import.meta.url),
+  );
   return {
     name: "stub-mermaid",
     enforce: "pre",
-    resolveId(source) {
+    resolveId(source, importer) {
       if (source === "mermaid" || source.startsWith("mermaid/")) return stub;
+      // streamdown 内部的 mermaid 组件：换成只显示源码的纯组件，避免它带 hooks 的渲染
+      if (importer && importer.includes("streamdown") && /mermaid/i.test(source)) {
+        return componentStub;
+      }
       return null;
     },
   };

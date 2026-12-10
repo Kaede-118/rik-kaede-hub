@@ -14,6 +14,13 @@ interface ChainOfThoughtProps<T> extends React.ComponentProps<typeof Card> {
     index: number,
     info: { isFirst: boolean; isLast: boolean },
   ) => React.ReactNode;
+  /**
+   * 步骤的稳定 key。
+   *
+   * 不能用下标：折叠时只显示最后两条，新步骤一进来，「第 0 条」就换成了另一个步骤，
+   * 同一个组件实例被复用成不同工具/不同思考块 → hooks 数量变化 → React #310。
+   */
+  getStepKey?: (step: T, index: number) => React.Key;
   collapseLabel?: React.ReactNode;
   showMoreLabel?: (hiddenCount: number) => React.ReactNode;
 }
@@ -45,6 +52,7 @@ function ChainOfThought<T>({
   collapsedVisibleCount = 2,
   collapsedAdaptiveWidth = false,
   renderStep,
+  getStepKey,
   collapseLabel = "Collapse",
   showMoreLabel,
   className,
@@ -91,7 +99,7 @@ function ChainOfThought<T>({
 
       <div>
         {visibleSteps.map((step, index) => (
-          <React.Fragment key={index}>
+          <React.Fragment key={getStepKey ? getStepKey(step, index) : index}>
             {renderStep(step, index, {
               isFirst: index === 0,
               isLast: index === visibleSteps.length - 1,

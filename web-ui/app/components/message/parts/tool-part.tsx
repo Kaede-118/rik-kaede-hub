@@ -489,25 +489,35 @@ function AskUserToolStep({
   );
 }
 
-export function ToolPart({
+/**
+ * 分发壳：本身不调用任何 hook。
+ *
+ * 原来在同一个组件里「先判断 ASK_USER 直接 return，再开始 useTranslation/useState」，
+ * 一旦这个实例被复用成另一种工具（工具流折叠时下标 key 会换内容），hooks 数量就对不上，
+ * 直接抛 React #310。现在分支与 hooks 分离到两个组件里，顺序恒定。
+ */
+export function ToolPart(props: ToolPartProps) {
+  if (props.tool.toolName === TOOL_NAMES.ASK_USER) {
+    return (
+      <AskUserToolStep
+        tool={props.tool}
+        loading={props.loading ?? false}
+        onToolApproval={props.onToolApproval}
+        isFirst={props.isFirst}
+        isLast={props.isLast}
+      />
+    );
+  }
+  return <ToolPartContent {...props} />;
+}
+
+function ToolPartContent({
   tool,
   loading = false,
   onToolApproval,
   isFirst,
   isLast,
 }: ToolPartProps) {
-  if (tool.toolName === TOOL_NAMES.ASK_USER) {
-    return (
-      <AskUserToolStep
-        tool={tool}
-        loading={loading}
-        onToolApproval={onToolApproval}
-        isFirst={isFirst}
-        isLast={isLast}
-      />
-    );
-  }
-
   const { t, i18n } = useTranslation("message");
   const isMobile = useIsMobile();
   const [expanded, setExpanded] = React.useState(true);

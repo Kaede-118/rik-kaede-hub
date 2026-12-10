@@ -17,6 +17,7 @@ import "./i18n";
 import { Toaster } from "./components/ui/sonner";
 import { ThemeProvider } from "./components/theme-provider";
 import { WebAuthGate } from "./components/web-auth-gate";
+import { ErrorLogButton } from "./components/error-log-button";
 
 const queryClient = new QueryClient();
 
@@ -63,6 +64,8 @@ function AppContent() {
     <ThemeProvider defaultTheme="system">
       <Outlet />
       <WebAuthGate />
+      {/* 崩了但没开控制台时，用右下角按钮把最近报错复制出来 */}
+      <ErrorLogButton />
       <Toaster position="top-center"/>
     </ThemeProvider>
   );
@@ -105,9 +108,11 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
     message = error.status === 404 ? "404" : "Error";
     details =
       error.status === 404 ? "The requested page could not be found." : error.statusText || details;
-  } else if (import.meta.env.DEV && error && error instanceof Error) {
+  } else if (error && error instanceof Error) {
+    // 生产构建也把真实报错显示出来：只给「Oops」等于什么都不说，
+    // 堆栈仅在开发环境展开（生产有 sourcemap 暴露风险），完整内容可用下面的按钮复制
     details = error.message;
-    stack = error.stack;
+    if (import.meta.env.DEV) stack = error.stack;
   }
 
   return (
@@ -122,6 +127,8 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
             <code className="text-muted-foreground">{stack}</code>
           </pre>
         )}
+        {/* 生产构建下 stack 不显示，但本地缓冲里仍有完整报错，可一键复制 */}
+        <ErrorLogButton />
         <button
           onClick={() => (window.location.href = "/")}
           className="inline-flex items-center justify-center px-6 py-2.5 text-sm font-medium text-primary-foreground bg-primary rounded-md hover:bg-primary/90 transition-colors"
