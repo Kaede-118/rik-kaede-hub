@@ -865,7 +865,9 @@ private fun MessageToolsSummary(
         // 固定全宽同样能防抽动（宽度不再随内容变化），还能和其他工具条对齐。
         // 单思考块不参与限宽：它的展开是内层状态，外层卡片感知不到，
         // 一限就变成「点开了还是半屏」。多步骤批次才用 0.5f（点开时外层知道）。
-        collapsedWidthFraction = if (singleReasoning) 1f else 0.5f,
+        // 含工具的批次 = 工具流，卡片本身占全宽（里面的思考块也恒全宽）；
+        // 只有「纯思考的多步批次」才收半宽
+        collapsedWidthFraction = if (singleReasoning || !isReasoningOnlyBlock) 1f else 0.5f,
         steps = steps,
         summaryText = if (singleReasoning) null else summary,
         initiallyExpanded = startExpanded,
@@ -887,6 +889,8 @@ private fun MessageToolsSummary(
                         assistant = assistant,
                         // 折叠态跟着批次的半屏宽走，不再自适应，避免宽度跳动
                         collapsedAdaptiveWidth = false,
+                        // 批次里夹着工具就是工具流：外层全宽，思考块恒全宽
+                        inToolStream = !isReasoningOnlyBlock,
                     )
                 }
             }
@@ -1027,6 +1031,7 @@ private fun MessagePartsBlock(
                                         model = model,
                                         assistant = assistant,
                                         collapsedAdaptiveWidth = isReasoningOnlyBlock,
+                                        inToolStream = !isReasoningOnlyBlock,
                                     )
                                 }
                             }

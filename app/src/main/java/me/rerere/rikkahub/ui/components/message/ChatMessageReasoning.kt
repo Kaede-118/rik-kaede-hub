@@ -210,6 +210,13 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     assistant: Assistant?,
     fadeHeight: Float = 64f,
     collapsedAdaptiveWidth: Boolean = false,
+    /**
+     * 这个思考块是否夹在「工具流」批次里。
+     *
+     * 在工具流里时外层卡片本身已经占满宽度，思考块跟着全宽、折叠也不回半宽；
+     * 独立成一个思考块时，生成中与工具条等宽（全宽），思考结束后才收回半宽。
+     */
+    inToolStream: Boolean = false,
 ) {
     val (state, loading) = rememberReasoningState(reasoning)
     val thinkingTitle = reasoning.reasoning.extractThinkingTitle()
@@ -242,13 +249,15 @@ fun ChainOfThoughtScope.ChatMessageReasoningStep(
     }
     val previewLine = previewLines.getOrNull(previewIndex)
 
-    // 宽度由自己按展开状态控制：折叠半屏、展开与工具条同宽。
+    // 宽度按「所处容器」判，不再只看折叠/展开：
+    // - 在工具流批次里：外层已经全宽，这里恒全宽，折叠也不回半宽；
+    // - 独立思考块：思考进行中与工具条等宽（全宽），结束后收回半宽；
+    // - 展开态一律全宽（和工具条同宽）。
     // 外层批次卡片感知不到内层的展开（单思考块没有摘要按钮），
-    // 交给它就会「点开了还是半屏」。
+    // 所以宽度必须由这一层自己算，交给外层就会「点开了还是半屏」。
+    val fullWidth = state.expandState == ReasoningCardState.Expanded || inToolStream || loading
     Box(
-        modifier = Modifier.fillMaxWidth(
-            if (state.expandState == ReasoningCardState.Expanded) 1f else 0.5f,
-        ),
+        modifier = Modifier.fillMaxWidth(if (fullWidth) 1f else 0.5f),
     ) {
     ControlledChainOfThoughtStep(
         expanded = state.expandState == ReasoningCardState.Expanded,
